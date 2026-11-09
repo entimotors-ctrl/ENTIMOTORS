@@ -4,7 +4,23 @@ Sistema de gestión para un taller de motocicletas. Recibe la moto, la sigue por
 seis etapas de reparación, cobra, controla el inventario, lleva la caja y los
 créditos, y le manda al cliente su factura por WhatsApp.
 
-**Versión actual:** 3.16.0 · **Datos del taller:** Supabase (nube) + caché local offline · **Esquema local 3.13:** IndexedDB v6 (se conserva)
+**Versión actual:** 3.16.1 · **Datos del taller:** Supabase (nube) + caché local offline · **Esquema local 3.13:** IndexedDB v6 (se conserva)
+
+---
+
+## Novedades de 3.16.1
+
+Lo que el cliente encontró probando la 3.16.0.
+
+- **Presupuesto cambiado después de aprobarlo.** Quitar, agregar o cambiar un renglón de un presupuesto ya aprobado se guardaba
+  sin decir nada. Ahora aparece «El presupuesto cambió después de aprobarlo · antes L. 500, ahora L. 250» con «Enviar presupuesto
+  actualizado por WhatsApp» (o «Ya se lo dije»). Se compara con lo último que vio el cliente, en este dispositivo.
+- **Fotos del presupuesto.** Un apartado dentro del presupuesto para la pieza dañada o el repuesto nuevo. Se mandan junto con el
+  presupuesto por el menú de compartir del teléfono, sin repetir las ya enviadas, y no se mezclan con las del avance.
+- **Finanzas: tocar un movimiento abre su detalle**, con «Ver factura» según su origen (ticket de la venta, factura del crédito o la
+  orden con su factura) y cómo se corrige. Antes no pasaba nada y las líneas ligadas solo mostraban un candado.
+- Solo cambia el frontend: base de datos y backend de 3.15.0 sin cambios. Caché `entimotors-v3.16.1` (Mi Trabajo:
+  `entimotors-mitrabajo-v3.16.1`). La actualización no es automática: la app avisa y la persona decide.
 
 ---
 
@@ -160,8 +176,8 @@ auditoría y seis documentos imprimibles que se pueden enviar como imagen o PDF.
 
 | Producto | Quién entra | Caché | Base local |
 |---|---|---|---|
-| **ENTIMOTORS Taller** | administrador y cajero con cuenta; miembros de la lista local `TEAM` si existe `config-local.js` | `entimotors-v3.16.0` | nube + caché `entimotors_sync` (sin nube: `entimotors_os_demo`) |
-| **ENTIMOTORS Mi Trabajo** | únicamente **mecánicos con cuenta activa** | `entimotors-mitrabajo-v3.16.0` | nube + caché propia del perfil (`entimotors_sync_mec_<id>`) |
+| **ENTIMOTORS Taller** | administrador y cajero con cuenta; miembros de la lista local `TEAM` si existe `config-local.js` | `entimotors-v3.16.1` | nube + caché `entimotors_sync` (sin nube: `entimotors_os_demo`) |
+| **ENTIMOTORS Mi Trabajo** | únicamente **mecánicos con cuenta activa** | `entimotors-mitrabajo-v3.16.1` | nube + caché propia del perfil (`entimotors_sync_mec_<id>`) |
 
 Se publican en **dos orígenes distintos** (la política de mismo origen del navegador es la que
 separa sus datos). `build-target.js` declara qué producto es cada copia y **lo decide el build,
@@ -362,9 +378,9 @@ No se toca `versionApp: "3.13.0"` de `armarRespaldoLocal313` (app.js): identific
 datos de la 3.13, no la versión de la app.
 
 El build de Mi Trabajo renombra solo `CACHE_NAME` a `entimotors-mitrabajo-vX.Y.Z`: no se edita a mano.
-`pruebas/multiusuario/01-pwa-3.16.0.test.mjs` comprueba la coherencia de todo esto (y `01-pwa-3.15.1`, `01-pwa-3.15.0`, `01-pwa-3.14.1`,
-`01-pwa-3.14.0` y `01-pwa-3.13.0` la de las versiones anteriores sobre su instantánea inmutable: la 3.15.1 terminada (`746744c`), el tag
-`v3.15.0` (`f2a6598`), los commits `e807f65` y `effbfa1` y el tag `v3.13.0`).
+`pruebas/multiusuario/01-pwa-3.16.1.test.mjs` comprueba la coherencia de todo esto (y `01-pwa-3.16.0`, `01-pwa-3.15.1`, `01-pwa-3.15.0`,
+`01-pwa-3.14.1`, `01-pwa-3.14.0` y `01-pwa-3.13.0` la de las versiones anteriores sobre su instantánea inmutable: el tag `v3.16.0`
+(`d991c05`), la 3.15.1 terminada (`746744c`), el tag `v3.15.0` (`f2a6598`), los commits `e807f65` y `effbfa1` y el tag `v3.13.0`).
 
 ---
 

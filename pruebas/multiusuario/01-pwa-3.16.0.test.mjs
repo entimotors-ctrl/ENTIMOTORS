@@ -2,6 +2,9 @@
 // Mismas comprobaciones que 01-pwa-3.15.1 (que sigue vigilando la 3.15.1 terminada sobre el commit 746744c), con el contrato de 3.16.0:
 // 21 etiquetas ?v=, 20 entradas versionadas del SHELL (25 en total: + mensajes-fijos.js y fotos-avance.js) y las versiones anteriores
 // (3.15.1, que no se publicó por separado, y 3.15.0, la publicada) como «versiones viejas»: sus cachés se borran al activar la nueva.
+// 3.16.1: este es el CONTRATO de la release 3.16.0 → se ejecuta, sin cambiar una sola aserción, contra la instantánea inmutable del commit
+// d991c05 (tag v3.16.0; helpers/usar-3160.mjs, PRIMER import). El contrato vigente de 3.16.1 está en 01-pwa-3.16.1.
+import "./helpers/usar-3160.mjs";
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { leer } from "./helpers/entorno.mjs";

@@ -1,5 +1,32 @@
 # Registro de cambios · ENTIMOTORS OS
 
+## 3.16.1 — lo que encontró el cliente probando 3.16.0 (noviembre de 2026)
+
+> **Alcance: solo frontends.** Base de datos y backend de 3.15.0 sin cambios.
+
+### Presupuesto cambiado después de aprobarlo (cambio 9)
+- Quitar, agregar o cambiar un renglón de un presupuesto aprobado se guardaba sin avisar y el cliente se quedaba con el presupuesto
+  viejo. Ahora la tarjeta muestra «El presupuesto cambió después de aprobarlo · antes / ahora» con «Enviar presupuesto actualizado
+  por WhatsApp» (texto con el total nuevo y el anterior) o «Ya se lo dije». La referencia es lo último que vio el cliente (lo
+  aprobado o el último presupuesto actualizado enviado) y vive en este dispositivo (`enti_presupuesto_comunicado`).
+- Corregido de paso: «Enviar presupuesto por WhatsApp» abre WhatsApp sin esperas antes del toque.
+
+### Fotos del presupuesto (cambio 10)
+- Apartado «Fotos del presupuesto» con botón grande. Se guardan en la orden (`fotosPresupuesto`, en este dispositivo como las
+  demás fotos del Taller) y se mandan con el presupuesto por el menú de compartir, sin repetir las ya enviadas. La ventana de
+  fotos del avance ahora sirve para los dos.
+
+### Finanzas: ver la factura de un movimiento (cambio 11)
+- Tocar una línea de caja abre su detalle: monto, fecha, categoría, método, de dónde viene y cómo se corrige. «Ver factura» abre el
+  ticket de la venta, la factura del crédito o la orden (que tiene su factura). Las acciones de siempre (revertir, anular,
+  devolver, eliminar sin nube) también están ahí. En la nube nada se borra ni se edita: se revierte o se anula con motivo.
+
+### Pruebas y versión
+- `pruebas/ui-telefono/t11_presupuesto.py` y `t12_finanzas.py`. Contratos nuevos `01-pwa-3.16.1`, `16g-alcance-3.16.1` y
+  `26f-manifest-3.16.1`; los de 3.16.0 corren sobre la instantánea `d991c05`. El arnés de navegador prueba la actualización
+  3.16.0 → 3.16.1.
+- Caché `entimotors-v3.16.1` (Mi Trabajo: `entimotors-mitrabajo-v3.16.1`), 21 etiquetas `?v=` y 20 entradas versionadas del `SHELL`.
+
 ## 3.16.0 — cambios pedidos por el cliente (noviembre de 2026)
 
 > **Alcance: solo frontends.** Base de datos y backend de 3.15.0 sin cambios. **Incluye 3.15.1 completa**, que no se publicó
