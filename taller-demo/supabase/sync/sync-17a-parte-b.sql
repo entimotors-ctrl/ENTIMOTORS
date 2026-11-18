@@ -1,6 +1,9 @@
 -- ENTIMOTORS OS 3.17.0 · PARTE B · NO EJECUTADO EN PRODUCCIÓN
 -- NO EJECUTAR EN PRODUCCIÓN SIN AUTORIZACIÓN EXPLÍCITA. Requiere la cadena SYNC 1..10 + SEC-1C + 15a..15g. Idempotente.
 -- Secciones: ENTRADA DE MERCANCÍA, REABRIR ORDEN COBRADA y TRABAJOS RÁPIDOS.
+-- REGLA: Tras aplicar 17a no se vuelve a ejecutar ninguna migración 15x (ni 15b, 15d, 15e): deshace protecciones de 17a
+--   (15d/15e redefinen sync_accion_destructiva sin 'reabrir_orden' → el admin reabriría sin PIN; 15e devuelve el índice
+--   caja_un_ingreso_por_orden; 15b devuelve anular_orden sin FOR UPDATE). Si hiciera falta, se vuelve a ejecutar ESTE archivo después.
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
 SET LOCAL lock_timeout = '5s';

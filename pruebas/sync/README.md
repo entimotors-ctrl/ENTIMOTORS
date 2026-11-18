@@ -135,6 +135,10 @@ SYNC_NAVEGADORES=chromium node --test --test-concurrency=1 pruebas/sync/browser/
 ~/.venvs/playwright/bin/python -I pruebas/ui-telefono/t10_entrada.py                                            # «＋ Entrada» en teléfono (390 px)
 ```
 - La cadena de `fase17a` es la de `fase15e` + 15c 15d 15e 15f 15g (con los stubs `15c-realtime-stub.sql` y `15d-auth-stub.sql`) y después 17a.
+- **Tras aplicar 17a no se vuelve a ejecutar ninguna migración 15x (ni 15b, 15d, 15e): deshace protecciones de 17a.** 15d y 15e redefinen `sync_accion_destructiva` sin `reabrir_orden` (el admin
+  reabriría sin PIN), 15e devuelve el índice `caja_un_ingreso_por_orden` (un solo ingreso por orden: rompe volver a cobrar) y 15b
+  devuelve `anular_orden` sin `FOR UPDATE`. Las 15x están congeladas por los manifiestos de release: no se tocan. Si alguna se corrió
+  por error, se vuelve a ejecutar `sync-17a-parte-b.sql` (idempotente) y la verificación de `PUBLICACION.md`.
 - `sync-17a-rollback.sql` se NIEGA (`SYNC-17A ROLLBACK STOP`) si hay entradas, órdenes reabiertas o trabajos rápidos, también con
   `sync.forzar_rollback = si`: el dinero y el ledger no se borran. Una vez usada, 17a se queda; la vuelta atrás de los clientes es la build «3.16.2-vuelta».
 - `b17-parte-b-app-real` usa la pila con `17a-parte-b` en `FASES` (`lib/pila.mjs`) y levanta el api-server local (`reabrir_orden` en
