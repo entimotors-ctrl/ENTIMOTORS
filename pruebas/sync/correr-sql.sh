@@ -719,7 +719,33 @@ fase15g() {
   "$AQUI/entorno-local.sh" borra t_15g_a >/dev/null; "$AQUI/entorno-local.sh" borra t_15g_ref >/dev/null
 }
 
+# 3.17.0 · Parte B · sync-17a (entrada de mercancía; las tareas siguientes añaden secciones al mismo archivo).
+fase17a() {
+  echo "== 3.17.0 · Parte B · entrada de mercancía sin PIN (sync-17a) =="
+  local CADENA="1-esquema 2-seguridad 3-rpc 3b-importacion 3p-pin 5-cotizacion-items 6-mecanicos-ordenes 7a-inventario 9-fotos 10-importacion sec-1c-clave-intentos 15a-cotizacion-inventario 15b-presupuestos-stock 15c-mensajes-realtime 15d-owner-pin-usuarios 15e-finanzas 15f-legado-313 15g-rendimiento-rls"
+  local s r d f arch
+  q() { "${PSQL[@]}" -U supabase_admin -d "$1" -At -c "$2"; }
+  for d in t_17a_ref t_17a_a; do
+    "$AQUI/entorno-local.sh" copia $d >/dev/null || { mal "copia $d"; return; }
+    correr $d "$AQUI/sql/15c-realtime-stub.sql" >/dev/null; correr $d "$AQUI/sql/15d-auth-stub.sql" >/dev/null
+    for f in $CADENA; do arch="$SQLDIR/sync-$f.sql"; [[ "$f" == sec-* ]] && arch="$SQLDIR/$f.sql"; correr $d "$arch" >/dev/null || { mal "no se pudo aplicar $f en $d"; return; }; done
+  done
+  s=$(correr t_17a_a "$SQLDIR/sync-17a-parte-b.sql") && ok "sync-17a aplica sobre la cadena + 15g" || { mal "sync-17a falló: $(tail -6 <<<"$s")"; return; }
+  s=$(correr t_17a_a "$SQLDIR/sync-17a-parte-b.sql") && ok "sync-17a re-aplica (forward x2, idempotente)" || mal "sync-17a no es idempotente: $(tail -4 <<<"$s")"
+  pruebas t_17a_a "$AQUI/sql/17a-entrada.test.sql"
+  s=$(correr t_17a_a "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "ROLLBACK STOP" <<<"$s" && ok "rollback se NIEGA con entradas en el ledger" || mal "rollback no se negó con entradas: $(tail -3 <<<"$s")"
+  "$AQUI/entorno-local.sh" borra t_17a_a >/dev/null
+  "$AQUI/entorno-local.sh" copia t_17a_b >/dev/null
+  correr t_17a_b "$AQUI/sql/15c-realtime-stub.sql" >/dev/null; correr t_17a_b "$AQUI/sql/15d-auth-stub.sql" >/dev/null
+  for f in $CADENA 17a-parte-b; do arch="$SQLDIR/sync-$f.sql"; [[ "$f" == sec-* ]] && arch="$SQLDIR/$f.sql"; correr t_17a_b "$arch" >/dev/null || { mal "no se pudo aplicar $f en B"; return; }; done
+  s=$(correr t_17a_b "$SQLDIR/sync-17a-rollback.sql") && ok "rollback sobre base recién migrada (sin entradas)" || mal "rollback falló: $(tail -3 <<<"$s")"
+  comparar t_17a_ref t_17a_b "rollback limpio = esquema IDÉNTICO a la cadena + 15g" "el rollback de 17a no restauró el estado anterior"
+  s=$(correr t_17a_b "$SQLDIR/sync-17a-parte-b.sql") && ok "forward otra vez tras el rollback" || mal "no re-aplica tras rollback: $(tail -3 <<<"$s")"
+  "$AQUI/entorno-local.sh" borra t_17a_b >/dev/null; "$AQUI/entorno-local.sh" borra t_17a_ref >/dev/null
+}
+
 case "${1:-}" in
+  17a) fase17a ;;
   15g) fase15g ;;
   15f) fase15f ;;
   15e) fase15e ;;
@@ -735,7 +761,7 @@ case "${1:-}" in
   3p) fase3p ;;
   2) fase2 ;;
   3) fase3 ;;
-  *) echo "uso: $0 {1|2|3|3p|7b|9|10|sec1c}" >&2; exit 2 ;;
+  *) echo "uso: $0 {1|2|3|3p|7b|9|10|sec1c|15a..15g|17a}" >&2; exit 2 ;;
 esac
 echo "----"; echo "TOTAL: $PASS PASS, $FALLOS FAIL"
 [ "$FALLOS" -eq 0 ]
