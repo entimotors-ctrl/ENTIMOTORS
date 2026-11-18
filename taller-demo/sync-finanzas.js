@@ -86,6 +86,8 @@
           p_venta_id: uid, p_cliente_id: o.clienteUid || null, p_cliente_nombre: texto(o.clienteNombre),
           p_metodo_pago: metodo, p_efectivo: metodo === "efectivo" ? r2(Number(o.efectivoRecibido) || 0) : null,
           p_items: renglones(o.items, nuevoUuid), p_occurred_at: o.ocurrioEn, p_offline: !!o.offline, p_device: o.deviceId || null,
+          // 3.17: «Cobrar servicio» con mecánico → cuenta en su resumen. null = «Sin mecánico» (la nube la deja a nombre de quien cobra).
+          p_mecanico_id: o.mecanicoUid || null,
         } };
       },
       credito: function (o) {
@@ -133,6 +135,18 @@
         if (placa && placa.length > 15) falla("La placa admite hasta 15 caracteres");
         return { rpc: "registrar_trabajo_rapido", meta: { entidad: "trabajos_rapidos", uid: uid, crea: true }, params: {
           p_id: uid, p_descripcion: desc, p_precio: precio, p_metodo: metodo, p_placa: placa, p_occurred_at: o.ocurrioEn || null, p_device: o.deviceId || null,
+        } };
+      },
+      /* 3.17 (Parte B): el dueño o el cajero decide un trabajo rápido. Sin PIN y por el outbox (p_op lo pone el motor): confirmar crea la
+         venta y su ingreso de caja UNA vez (fechados al confirmar); rechazar no toca la caja y exige motivo. */
+      confirmarTrabajoRapido: function (o) {
+        if (!o.trabajoUid) falla("El trabajo todavía no tiene identidad en la nube");
+        return { rpc: "confirmar_trabajo_rapido", meta: { entidad: "trabajos_rapidos", uid: o.trabajoUid }, params: { p_id: o.trabajoUid, p_device: o.deviceId || null } };
+      },
+      rechazarTrabajoRapido: function (o) {
+        if (!o.trabajoUid) falla("El trabajo todavía no tiene identidad en la nube");
+        return { rpc: "rechazar_trabajo_rapido", meta: { entidad: "trabajos_rapidos", uid: o.trabajoUid }, params: {
+          p_id: o.trabajoUid, p_motivo: motivoValido(o.motivo), p_device: o.deviceId || null,
         } };
       },
       /* 3.17 (Parte B): entrada de mercancía. Suma stock sin motivo ni PIN (admin y cajero) y SÍ puede esperar la señal en la cola:

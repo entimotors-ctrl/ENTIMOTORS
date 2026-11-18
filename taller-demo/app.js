@@ -1443,10 +1443,11 @@ async function ejecutarFinanciera(op, accion) {
   return r;
 }
 
-async function registrarVentaNube({ items, clienteId, clienteNombre, metodoPago, efectivoRecibido }) {
+async function registrarVentaNube({ items, clienteId, clienteNombre, metodoPago, efectivoRecibido, mecanico }) {
   const total = items.reduce((s, it) => s + it.cantidad * it.precio, 0);
   const op = syncFin.construir.venta({
     items: await itemsConUid(items), clienteUid: await uidDe("clientes", clienteId), clienteNombre, metodoPago, efectivoRecibido,
+    mecanicoUid: mecanico?.id || null,
     ocurrioEn: new Date().toISOString(), offline: !isOnline(), deviceId: await syncBd.deviceId(),
   });
   const r = await ejecutarFinanciera(op, "registrar la venta");
@@ -1456,7 +1457,7 @@ async function registrarVentaNube({ items, clienteId, clienteNombre, metodoPago,
     clienteId: clienteId || null, clienteNombre: clienteNombre || null, metodoPago, total: SyncFinanzas.r2(r.resultado?.total ?? total),
     efectivoRecibido: metodoPago === "efectivo" ? Number(efectivoRecibido) || 0 : null,
     cambio: metodoPago === "efectivo" ? Math.max(0, (Number(efectivoRecibido) || 0) - total) : 0,
-    fechaISO: op.params.p_occurred_at, creadoEn: Date.now(), ...asignacionDelUsuarioActual(),
+    fechaISO: op.params.p_occurred_at, creadoEn: Date.now(), ...(mecanico?.id ? { mecanico: mecanico.nombre || "", mecanicoId: mecanico.id } : asignacionDelUsuarioActual()),
   };
   const id = await guardarProvisional("ventas_rapidas", op.meta.uid, venta);
   const negativos = r.resultado?.stock_negativo || [];
@@ -1739,9 +1740,9 @@ function costoDelItem(it, inventario) {
    IndexedDB ya garantiza atomicidad dentro de una misma transacción: si cualquier
    request falla, el navegador aborta TODA la transacción automáticamente (no hay
    que revertir nada a mano) y t.onerror/t.onabort se disparan en vez de t.oncomplete. */
-function registrarVentaRapida({ items, clienteId, clienteNombre, metodoPago, efectivoRecibido }) {
+function registrarVentaRapida({ items, clienteId, clienteNombre, metodoPago, efectivoRecibido, mecanico }) {
   // SYNC-7B: en modo nube la venta es UNA RPC (venta+renglones+ledger+caja+auditoría, todo o nada)
-  if (finanzasNube()) return registrarVentaNube({ items, clienteId, clienteNombre, metodoPago, efectivoRecibido });
+  if (finanzasNube()) return registrarVentaNube({ items, clienteId, clienteNombre, metodoPago, efectivoRecibido, mecanico });
   return new Promise((resolve, reject) => {
     if (!items || !items.length) { reject(new Error("El carrito está vacío")); return; }
 
@@ -7294,11 +7295,41 @@ function abrirModalServicioPOS() {
   document.getElementById("servicioPOSTipoCobro").querySelectorAll(".seg-opt")
     .forEach(b => b.classList.toggle("active", b.dataset.tipo === "contado"));
   aplicarTipoCobroServicioPOS();
+  poblarMecanicoServicioPOS();
   document.getElementById("modalServicioPOS").classList.add("active");
   actualizarCambioServicioPOS();
   setTimeout(() => document.getElementById("servicioPOSNombre").focus(), 50);
 }
 function cerrarModalServicioPOS() { document.getElementById("modalServicioPOS").classList.remove("active"); }
+
+/* 3.17.0 (Parte B) · «Mecánico» en «Cobrar servicio» (solo nube): quien hizo el trabajo; con «Cobrar ahora» la venta va a su nombre y
+   cuenta en «Trabajos rápidos por mecánico». «Sin mecánico» (por defecto) manda null: la nube la deja a nombre de quien cobra. */
+async function mecanicosParaCobro() {
+  // el admin lee `perfiles`; el cajero no puede (RLS): para él, los mecánicos que ya conoce este dispositivo (órdenes y trabajos rápidos)
+  const activos = (await mecanicosParaMensajes()).filter((p) => p.activo && p.id);
+  if (activos.length) return activos.map((p) => ({ id: p.id, nombre: p.nombre || "Mecánico" }));
+  const vistos = new Map();
+  for (const o of await DB.getAll("ordenes")) if (o.mecanicoId && !vistos.has(o.mecanicoId)) vistos.set(o.mecanicoId, o.mecanico || "Mecánico");
+  for (const t of await trabajosRapidosLocales()) if (t.mecanicoUid && !vistos.has(t.mecanicoUid)) vistos.set(t.mecanicoUid, t.mecanicoNombre || "Mecánico");
+  return [...vistos].map(([id, nombre]) => ({ id, nombre })).sort((a, b) => a.nombre.localeCompare(b.nombre));
+}
+async function poblarMecanicoServicioPOS() {
+  const box = document.getElementById("servicioPOSMecanicoBox"), sel = document.getElementById("servicioPOSMecanico");
+  sel.innerHTML = `<option value="">Sin mecánico</option>`;
+  sel.value = "";
+  box.style.display = finanzasNube() && (esAdmin() || esCajero()) ? "" : "none";
+  if (box.style.display === "none") return;
+  let lista = [];
+  try { lista = await mecanicosParaCobro(); } catch (e) { /* sin lista: queda «Sin mecánico» */ }
+  if (sel.value) return;   // ya eligió mientras cargaba (no se le cambia)
+  sel.innerHTML = `<option value="">Sin mecánico</option>` + lista.map((p) => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join("");
+  sel.value = "";
+}
+function mecanicoElegidoServicioPOS() {
+  const sel = document.getElementById("servicioPOSMecanico");
+  if (!finanzasNube() || !sel.value) return null;
+  return { id: sel.value, nombre: sel.options[sel.selectedIndex]?.textContent || "" };
+}
 
 document.getElementById("btnAgregarServicioPOS").addEventListener("click", abrirModalServicioPOS);
 document.getElementById("btnCancelarServicioPOS").addEventListener("click", cerrarModalServicioPOS);
@@ -7410,7 +7441,7 @@ alHacerClicUnaVez(document.getElementById("btnCobrarServicioPOS"), async () => {
   if (metodoPago === "efectivo" && efectivoRecibido < totalConServicio) { toast("El efectivo recibido es menor que el total", "off"); return; }
   posCarrito.push({ inventarioId: null, ...item });
   tomarClienteDelModalServicio();
-  const ok = await cobrarVentaPOS(metodoPago, efectivoRecibido);
+  const ok = await cobrarVentaPOS(metodoPago, efectivoRecibido, mecanicoElegidoServicioPOS());
   if (ok) cerrarModalServicioPOS();
 });
 
@@ -7519,7 +7550,7 @@ async function cobrarCreditoPOS() {
 }
 let ultimoCreditoPOS = null;
 
-async function cobrarVentaPOS(metodoPago, efectivoRecibido) {
+async function cobrarVentaPOS(metodoPago, efectivoRecibido, mecanico) {
   if (!posCarrito.length) { toast("El carrito está vacío", "off"); return false; }
   const total = posCarrito.reduce((s, it) => s + it.cantidad * it.precio, 0);
   if (metodoPago === "efectivo" && efectivoRecibido < total) { toast("El efectivo recibido es menor que el total", "off"); return false; }
@@ -7536,7 +7567,7 @@ async function cobrarVentaPOS(metodoPago, efectivoRecibido) {
   try {
     const { id, venta, faltantes, estado, stockNegativo } = await registrarVentaRapida({
       items: posCarrito.map(it => ({ inventarioId: it.inventarioId, nombre: it.nombre, cantidad: it.cantidad, precio: it.precio })),
-      clienteId, clienteNombre, metodoPago, efectivoRecibido,
+      clienteId, clienteNombre, metodoPago, efectivoRecibido, mecanico: mecanico || null,
     });
     if (estado === "pendiente") toast("Venta guardada sin conexión: se enviará sola al volver la red", "off");
     if (stockNegativo?.length) toast("Ojo: la venta dejó stock negativo — el administrador debe revisarlo", "off");
@@ -7838,6 +7869,7 @@ async function renderFinanzas() {
 
   await renderFinanzasCharts(datos);
   await renderRendimiento(desde, hasta, datos);
+  await renderTrabajosFinanzas();
 }
 
 function conectarEliminarMovimiento(cont) {
@@ -7966,6 +7998,109 @@ function conectarAccionesCajaNube(body, ventasPorId) {
       ["ventas_rapidas", "caja_movimientos", "inventario"], "Devolución registrada")) refrescar();
   }));
 }
+
+/* ================= 3.17.0 · FINANZAS · TRABAJOS RÁPIDOS DE LOS MECÁNICOS =================
+   «Por confirmar»: lo que un mecánico anotó y dice que le pagaron. «✅ Recibí el dinero» = confirmar_trabajo_rapido (crea la venta y su
+   ingreso de caja UNA vez, con la fecha de HOY: el dinero entra cuando el dueño lo recibe); «✖ No lo recibí» = rechazar_trabajo_rapido con
+   motivo (la caja no se toca). Ambas sin PIN y por la cola. Solo nube y solo admin/cajero; el mecánico no ve nada de esto.
+   «Trabajos rápidos por mecánico»: trabajos_rapidos_resumen, SOLO en línea. Cuenta por día de COBRO y resta devoluciones el día de la
+   venta, así que no se presenta como cuadre diario contra la caja. */
+const RPC_DECIDIR_TRABAJO = ["confirmar_trabajo_rapido", "rechazar_trabajo_rapido"];
+function puedeDecidirTrabajos() { return finanzasNube() && !!syncBd && (esAdmin() || esCajero()); }
+function lempirasCorto(n) { const v = Number(n) || 0; return "L " + (Number.isInteger(v) ? String(v) : v.toFixed(2)); }
+let trabajosFinanzasPullEn = 0;
+let periodoTrabajos = "hoy";
+async function renderTrabajosFinanzas(sinPull) {
+  const box = document.getElementById("finTrabajosBox"), boxRes = document.getElementById("finTrabajosResumenBox");
+  if (!box || !boxRes) return;
+  if (!puedeDecidirTrabajos()) { box.style.display = "none"; boxRes.style.display = "none"; return; }
+  // sin aviso en vivo para esta tabla: al abrir Finanzas se pregunta a la nube (como mucho cada 15 s) y se repinta si algo bajó
+  if (!sinPull && isOnline() && Date.now() - trabajosFinanzasPullEn > 15000) {
+    trabajosFinanzasPullEn = Date.now();
+    syncMotor.pull("trabajos_rapidos").then((r) => { if (r && r.ok) renderPorConfirmar(); }).catch(() => {});
+  }
+  boxRes.style.display = "";
+  await Promise.all([renderPorConfirmar(), renderResumenTrabajos()]);
+}
+async function renderPorConfirmar() {
+  const box = document.getElementById("finTrabajosBox"), cont = document.getElementById("finTrabajosPorConfirmar");
+  if (!puedeDecidirTrabajos()) { box.style.display = "none"; return; }
+  const [todos, ops] = await Promise.all([trabajosRapidosLocales(), syncBd.outbox.todos().catch(() => [])]);
+  // solo lo que sigue por confirmar (los viejos ya decididos se quedan en la caché, pero no se listan)
+  const lista = todos.filter((t) => t.estado === "por_confirmar" && t.uid).sort((a, b) => (a.ocurrioEn || 0) - (b.ocurrioEn || 0));
+  box.style.display = lista.length ? "" : "none";
+  cont.innerHTML = lista.map((t) => {
+    const op = ops.filter((o) => RPC_DECIDIR_TRABAJO.includes(o.rpc) && o.uid === t.uid).pop();
+    const enviando = op && op.estado !== "rejected";
+    const error = op && op.estado === "rejected" ? `<div class="meta" style="color:var(--danger, #c0392b);">No se registró: ${esc(op.error?.mensaje || "rechazado")}</div>` : "";
+    const meta = [t.placa ? "placa " + esc(t.placa) : "", t.ocurrioEn ? esc(FechaNegocio.fechaHora(t.ocurrioEn)) : ""].filter(Boolean).join(" · ");
+    return `<div class="card" style="margin-bottom:0.6rem;" data-trabajo-confirmar="${esc(t.uid)}">
+      <div data-trabajo-texto><b>${esc(t.mecanicoNombre || "Mecánico")}</b> · ${esc(t.descripcion)} · ${esc(lempirasCorto(t.precio))} · ${t.metodoPago === "transferencia" ? "Transferencia" : "Efectivo"}</div>
+      ${meta ? `<div class="meta">${meta}</div>` : ""}${error}
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.5rem;">${enviando
+        ? `<span class="mant-badge soon" data-trabajo-enviando>${op.rpc === "confirmar_trabajo_rapido" ? "Recibido" : "No recibido"} · pendiente de envío</span>`
+        : `<button type="button" class="btn small" data-recibi="${esc(t.uid)}">✅ Recibí el dinero</button>
+           <button type="button" class="btn ghost small danger" data-no-recibi="${esc(t.uid)}">✖ No lo recibí</button>`}</div>
+    </div>`;
+  }).join("");
+  cont.querySelectorAll("[data-recibi]").forEach((b) => alHacerClicUnaVez(b, () => decidirTrabajoRapido(b.dataset.recibi, true)));
+  cont.querySelectorAll("[data-no-recibi]").forEach((b) => alHacerClicUnaVez(b, () => decidirTrabajoRapido(b.dataset.noRecibi, false)));
+}
+async function decidirTrabajoRapido(uid, confirmar) {
+  if (!puedeDecidirTrabajos()) { bloquear("Solo el administrador o el cajero confirman trabajos rápidos"); return; }
+  const t = (await trabajosRapidosLocales()).find((x) => x.uid === uid);
+  if (!t || t.estado !== "por_confirmar") { toast("Ese trabajo ya se decidió", "off"); renderPorConfirmar(); return; }
+  let motivo = null;
+  if (!confirmar) { motivo = await pedirMotivo(`No recibí el dinero · ${t.descripcion}`); if (!motivo) return; }
+  // un intento anterior que la nube rechazó ya se mostró en la tarjeta: se retira antes de intentar otra vez
+  for (const o of await syncBd.outbox.todos()) if (RPC_DECIDIR_TRABAJO.includes(o.rpc) && o.uid === uid && o.estado === "rejected") await syncFin.descartarRechazo(o.seq);
+  const deviceId = await syncBd.deviceId();
+  let r;
+  try {
+    const op = confirmar ? syncFin.construir.confirmarTrabajoRapido({ trabajoUid: uid, deviceId }) : syncFin.construir.rechazarTrabajoRapido({ trabajoUid: uid, motivo, deviceId });
+    r = await ejecutarFinanciera(op, confirmar ? "confirmar el trabajo" : "rechazar el trabajo");
+  } catch (e) {
+    toast((confirmar ? "No se confirmó: " : "No se rechazó: ") + e.message, "off");
+    await bajarNube(["trabajos_rapidos"]);
+    renderPorConfirmar();
+    return;
+  }
+  if (r.estado === "ok") {
+    await bajarNube(confirmar ? ["trabajos_rapidos", "ventas_rapidas", "caja_movimientos"] : ["trabajos_rapidos"]);
+    toast(confirmar ? `Recibido: ${lempirasCorto(t.precio)} entró a la caja` : "Anotado como no recibido: la caja no cambia");
+  } else toast("Sin conexión: la decisión queda guardada y se envía sola al volver la red", "off");
+  programarChipNube();
+  if (document.getElementById("view-finanzas")?.classList.contains("active")) renderFinanzas(); else renderPorConfirmar();
+  renderDashboard();
+}
+let resumenTrabajosTurno = 0;
+async function renderResumenTrabajos() {
+  const cont = document.getElementById("finTrabajosResumen");
+  document.querySelectorAll("#finTrabajosPeriodo [data-periodo-trabajos]").forEach((b) => b.classList.toggle("active", b.dataset.periodoTrabajos === periodoTrabajos));
+  const turno = ++resumenTrabajosTurno;
+  const aviso = (txt) => { cont.innerHTML = `<div class="card"><p style="color:var(--text-muted); margin:0;" data-resumen-aviso>${esc(txt)}</p></div>`; };
+  if (!isOnline() || !syncRest) { aviso("El resumen se ve con conexión"); return; }
+  const hoy = FechaNegocio.hoy();
+  const desde = periodoTrabajos === "semana" ? FechaNegocio.sumarDias(hoy, -6) : periodoTrabajos === "mes" ? FechaNegocio.inicioMes() : hoy;
+  let r;
+  try { r = await syncRest.rpc("trabajos_rapidos_resumen", { p_desde: desde, p_hasta: hoy }, { timeout: 15000 }); }
+  catch (e) { r = { ok: false, clase: "red" }; }
+  if (turno !== resumenTrabajosTurno) return;   // otro período se pidió mientras tanto
+  if (!r.ok || !Array.isArray(r.datos)) { aviso(r.clase === "red" ? "El resumen se ve con conexión" : "No se pudo traer el resumen ahora: " + (r.mensaje || "error de la nube")); return; }
+  const filas = r.datos.slice().sort((a, b) => String(a.mecanico || "").localeCompare(String(b.mecanico || "")));
+  if (!filas.length) { aviso("Ningún mecánico tiene trabajos en este período."); return; }
+  cont.innerHTML = filas.map((f) => {
+    const n = Number(f.trabajos) || 0, pend = Number(f.por_confirmar) || 0;
+    return `<div class="card" style="margin-bottom:0.6rem; display:flex; justify-content:space-between; gap:0.6rem; align-items:baseline; flex-wrap:wrap;" data-resumen-mecanico="${esc(f.mecanico_id || "")}">
+      <span data-resumen-linea><b>${esc(f.mecanico || "Mecánico")}</b> · ${n} trabajo${n === 1 ? "" : "s"} · ${esc(lempirasCorto(f.total))}</span>
+      ${pend ? `<span class="mant-badge soon" data-resumen-pendiente>${pend} por confirmar · ${esc(lempirasCorto(f.por_confirmar_total))}</span>` : ""}
+    </div>`;
+  }).join("");
+}
+document.querySelectorAll("#finTrabajosPeriodo [data-periodo-trabajos]").forEach((b) => b.addEventListener("click", () => {
+  periodoTrabajos = b.dataset.periodoTrabajos;
+  renderResumenTrabajos();
+}));
 
 document.getElementById("btnFiltrarFinanzas").addEventListener("click", renderFinanzas);
 alHacerClicUnaVez(document.getElementById("btnGuardarMovimiento"), async () => {

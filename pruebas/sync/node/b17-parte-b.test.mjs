@@ -109,3 +109,39 @@ describe("3.17 PARTE B · Mi Trabajo · trabajo rápido", () => {
     assert.deepEqual(JSON.parse(JSON.stringify(m.aCloud({ descripcion: "x" }))), {});
   });
 });
+
+describe("3.17 PARTE B · Taller · confirmar o rechazar trabajos rápidos y mecánico en «Cobrar servicio»", () => {
+  const TR = "00000000-0000-4000-9000-0000000000b7";
+  test("confirmarTrabajoRapido arma confirmar_trabajo_rapido por el outbox (sin PIN, sin crea)", () => {
+    const a = K.confirmarTrabajoRapido({ trabajoUid: TR, deviceId: "dev-1" });
+    assert.equal(a.rpc, "confirmar_trabajo_rapido");
+    assert.deepEqual(JSON.parse(JSON.stringify(a.meta)), { entidad: "trabajos_rapidos", uid: TR });
+    assert.deepEqual(JSON.parse(JSON.stringify(a.params)), { p_id: TR, p_device: "dev-1" });
+    assert.equal(K.confirmarTrabajoRapido({ trabajoUid: TR }).params.p_device, null);
+    falla(() => K.confirmarTrabajoRapido({}), /identidad en la nube/);
+    falla(() => K.confirmarTrabajoRapido({ trabajoUid: "" }), /identidad en la nube/);
+  });
+  test("rechazarTrabajoRapido arma rechazar_trabajo_rapido con el motivo recortado (mínimo 3 caracteres)", () => {
+    const a = K.rechazarTrabajoRapido({ trabajoUid: TR, motivo: "  No llegó el dinero ", deviceId: "dev-1" });
+    assert.equal(a.rpc, "rechazar_trabajo_rapido");
+    assert.deepEqual(JSON.parse(JSON.stringify(a.meta)), { entidad: "trabajos_rapidos", uid: TR });
+    assert.deepEqual(JSON.parse(JSON.stringify(a.params)), { p_id: TR, p_motivo: "No llegó el dinero", p_device: "dev-1" });
+    falla(() => K.rechazarTrabajoRapido({ motivo: "No llegó" }), /identidad en la nube/);
+    for (const motivo of ["", "  ", "ab", " a ", null, undefined]) falla(() => K.rechazarTrabajoRapido({ trabajoUid: TR, motivo }), /motivo/i);
+  });
+  test("confirmar y rechazar NO piden PIN: el motor los deja entrar a la cola", () => {
+    const P = ctx.SyncEngine.puras;
+    for (const rpc of ["confirmar_trabajo_rapido", "rechazar_trabajo_rapido"]) {
+      assert.ok(!P.ACCIONES_CON_PIN.includes(rpc), rpc);
+      assert.doesNotThrow(() => P.verificarSinPin(rpc, { p_id: TR }));
+    }
+  });
+  test("venta con mecanicoUid manda p_mecanico_id; sin él manda null (la nube la deja a nombre de quien cobra)", () => {
+    const base = { items: [{ nombre: "Cambio de aceite", cantidad: 1, precio: 250 }], metodoPago: "efectivo", efectivoRecibido: 250, ocurrioEn: "2026-11-17T10:00:00Z" };
+    assert.equal(K.venta({ ...base, mecanicoUid: "mec-uuid" }).params.p_mecanico_id, "mec-uuid");
+    for (const mecanicoUid of [undefined, null, ""]) {
+      const p = K.venta({ ...base, mecanicoUid }).params;
+      assert.ok("p_mecanico_id" in p); assert.equal(p.p_mecanico_id, null);
+    }
+  });
+});

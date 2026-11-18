@@ -1606,6 +1606,27 @@
       <div class="fin-section-label">Resumen financiero</div>
       <div class="widget-grid" id="finanzasResumen"></div>
 
+      <!-- 3.17.0 (Parte B): trabajos rápidos de los mecánicos. Solo nube y solo admin/cajero; vacío = no se muestra. -->
+      <div id="finTrabajosBox" style="display:none;">
+        <div class="dash-section-head" style="margin-top:1.2rem;">
+          <h3>Por confirmar</h3>
+          <span class="demo-flag">Trabajos rápidos que anotó un mecánico: el dinero entra a caja cuando tocas «Recibí el dinero»</span>
+        </div>
+        <div id="finTrabajosPorConfirmar"></div>
+      </div>
+      <div id="finTrabajosResumenBox" style="display:none;">
+        <div class="dash-section-head" style="margin-top:1.2rem;">
+          <h3>Trabajos rápidos por mecánico</h3>
+          <span class="demo-flag">Mano de obra cobrada a nombre de cada mecánico (trabajo rápido o «Cobrar servicio»), por día de cobro y sin lo devuelto. No es el cuadre de caja del día.</span>
+        </div>
+        <div class="pos-cats" id="finTrabajosPeriodo">
+          <button type="button" class="cat-chip active" data-periodo-trabajos="hoy">Hoy</button>
+          <button type="button" class="cat-chip" data-periodo-trabajos="semana">Semana</button>
+          <button type="button" class="cat-chip" data-periodo-trabajos="mes">Mes</button>
+        </div>
+        <div id="finTrabajosResumen"></div>
+      </div>
+
       <div class="dash-section-head" style="margin-top:1.2rem;">
         <h3>Rendimiento por área y mecánico</h3>
         <span class="demo-flag">Usa el mismo rango que "Movimientos" abajo — atajo rápido o edítalo a mano</span>
@@ -2297,6 +2318,11 @@
     </div>
 
     <div id="servicioPOSContadoBox">
+      <div id="servicioPOSMecanicoBox" style="display:none;">
+        <label for="servicioPOSMecanico">Mecánico</label>
+        <select id="servicioPOSMecanico"><option value="">Sin mecánico</option></select>
+        <p class="hint" style="margin-top:-0.5rem;">Quién hizo el trabajo: con «Cobrar ahora» cuenta en su resumen de trabajos.</p>
+      </div>
       <label>Método de pago</label>
       <select id="servicioPOSMetodo">
         <option value="efectivo">Efectivo</option>

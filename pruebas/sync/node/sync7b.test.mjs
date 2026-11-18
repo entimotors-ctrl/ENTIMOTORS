@@ -40,7 +40,7 @@ describe("SYNC-7B · constructores de operaciones (sync-finanzas.js)", () => {
       p_venta_id: "id-1", p_cliente_id: "cli-uuid", p_cliente_nombre: "Ana", p_metodo_pago: "efectivo", p_efectivo: 500,
       p_items: [{ item_id: "id-2", inventario_id: "inv-uuid-7", nombre: "Aceite", cantidad: 2, precio: 180 },
                 { item_id: "id-3", inventario_id: null, nombre: "Mano de obra", cantidad: 1, precio: 100.01 }],
-      p_occurred_at: OCURRIO, p_offline: false, p_device: "dev-1",
+      p_occurred_at: OCURRIO, p_offline: false, p_device: "dev-1", p_mecanico_id: null,
     });
     assert.ok(!JSON.stringify(op.params).includes('"inventario_id":7'), "el id entero local nunca es identidad global");
   });

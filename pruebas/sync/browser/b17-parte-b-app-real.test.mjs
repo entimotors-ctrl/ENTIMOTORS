@@ -464,3 +464,180 @@ for (const nav of NAVS) {
     });
   });
 }
+
+/* ---------- Taller · Finanzas: «Por confirmar», «Trabajos rápidos por mecánico» y mecánico en «Cobrar servicio» ---------- */
+const sembrarTrabajo = (id, { mec = PERFILES.mecanico, nombre = "Mec Uno", descripcion, precio, metodo = "efectivo", placa = null }) =>
+  pila.sql(`insert into public.trabajos_rapidos (id, mecanico_id, mecanico_nombre, descripcion, precio, metodo_pago, placa, occurred_at)
+    values ('${id}', '${mec}', '${nombre}', $d$${descripcion}$d$, ${precio}, '${metodo}', ${placa ? `'${placa}'` : "null"}, now() - interval '5 minutes');`);
+const TRB = (k) => `00000000-0000-4000-9000-0000000017${String(k).padStart(2, "0")}`;
+const vistaFin = (d) => d.eval(async () => {
+  showView("finanzas"); await renderFinanzas();
+  const txt = (e) => (e ? e.textContent.replace(/\s+/g, " ").trim() : null);
+  return {
+    box: document.getElementById("finTrabajosBox").style.display, boxRes: document.getElementById("finTrabajosResumenBox").style.display,
+    filas: [...document.querySelectorAll("#finTrabajosPorConfirmar [data-trabajo-texto]")].map(txt),
+    botones: [...document.querySelectorAll("#finTrabajosPorConfirmar [data-recibi], #finTrabajosPorConfirmar [data-no-recibi]")].map(txt),
+    resumen: [...document.querySelectorAll("#finTrabajosResumen [data-resumen-mecanico]")].map((e) => [txt(e.querySelector("[data-resumen-linea]")), txt(e.querySelector("[data-resumen-pendiente]"))]),
+    aviso: txt(document.querySelector("#finTrabajosResumen [data-resumen-aviso]")),
+  };
+});
+const esperarEn = (d, fnTexto, ms = 20000) => d.eval(async (a) => {
+  const fn = new Function("return (" + a.f + ")()");
+  for (let i = 0; i < a.ms / 100; i++) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 100)); }
+  return false;
+}, { f: fnTexto.toString(), ms }, { plazoMs: ms + 10000 });
+const resumenPeriodo = (d, periodo) => d.eval(async (p) => {
+  document.querySelector(`#finTrabajosPeriodo [data-periodo-trabajos="${p}"]`).click();
+  await renderResumenTrabajos();
+  const txt = (e) => (e ? e.textContent.replace(/\s+/g, " ").trim() : null);
+  return { activo: document.querySelector("#finTrabajosPeriodo .cat-chip.active")?.dataset.periodoTrabajos,
+    filas: [...document.querySelectorAll("#finTrabajosResumen [data-resumen-mecanico]")].map((e) => [txt(e.querySelector("[data-resumen-linea]")), txt(e.querySelector("[data-resumen-pendiente]"))]) };
+}, periodo);
+/* «Cobrar servicio» REAL del TPV: elige el mecánico del selector (o «Sin mecánico») y cobra al contado en efectivo. */
+const cobrarServicio = (d, { nombre, precio, mecanico }) => d.eval(async (a) => {
+  window.__toasts = []; window.abrirVentanaImpresion = () => null; window.imprimirTicketPOS = () => {};
+  showView("pos"); await new Promise((r) => setTimeout(r, 300));
+  document.getElementById("btnAgregarServicioPOS").click();
+  const sel = document.getElementById("servicioPOSMecanico");
+  for (let i = 0; i < 50 && sel.options.length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+  const opciones = [...sel.options].map((o) => o.textContent);
+  const visible = document.getElementById("servicioPOSMecanicoBox").style.display !== "none";
+  document.getElementById("servicioPOSNombre").value = a.nombre; document.getElementById("servicioPOSCantidad").value = "1";
+  document.getElementById("servicioPOSPrecio").value = String(a.precio);
+  document.getElementById("servicioPOSMetodo").value = "efectivo"; document.getElementById("servicioPOSEfectivoRecibido").value = String(a.precio);
+  if (a.mecanico) sel.value = [...sel.options].find((o) => o.textContent === a.mecanico).value;
+  const elegido = sel.options[sel.selectedIndex].textContent;
+  document.getElementById("btnCobrarServicioPOS").click();
+  for (let i = 0; i < 200 && document.getElementById("modalServicioPOS").classList.contains("active"); i++) await new Promise((r) => setTimeout(r, 100));
+  return { visible, opciones, elegido, cerrado: !document.getElementById("modalServicioPOS").classList.contains("active"), toasts: window.__toasts.slice() };
+}, { nombre, precio, mecanico }, { plazoMs: 40000 });
+
+for (const nav of NAVS) {
+  describe(`3.17 · Parte B · Finanzas · trabajos rápidos de los mecánicos · ${nav}`, () => {
+    const abiertos = [];
+    const abrirD = async (rol, opciones) => { const d = await abrir(nav, rol, opciones); abiertos.push(d); return d; };
+    afterEach(async () => { for (const d of abiertos.splice(0)) await d.cerrar(); });
+    after(async () => { for (const d of abiertos.splice(0)) await d.cerrar(); });
+
+    test("admin: «Por confirmar» → «✅ Recibí el dinero» sale del recuadro y entra a la caja; «✖ No lo recibí» pide motivo y no toca la caja", async () => {
+      pila.limpiar();
+      sembrarTrabajo(TRB(1), { descripcion: "Cambio de aceite", precio: 250 });
+      sembrarTrabajo(TRB(2), { descripcion: "<img src=x onerror=alert(1)>Frenos", precio: 100, metodo: "transferencia", placa: "ABC123" });
+      const d = await abrirD("admin");
+      const v = await vistaFin(d);
+      assert.equal(v.box, ""); assert.equal(v.boxRes, "");
+      assert.deepEqual(v.filas, ["Mec Uno · Cambio de aceite · L 250 · Efectivo", "Mec Uno · <img src=x onerror=alert(1)>Frenos · L 100 · Transferencia"]);
+      assert.deepEqual(v.botones, ["✅ Recibí el dinero", "✖ No lo recibí", "✅ Recibí el dinero", "✖ No lo recibí"]);
+      assert.equal(await d.eval(() => document.querySelectorAll("#finTrabajosPorConfirmar img").length), 0, "nada se interpretó como HTML");
+      const cajaAntes = Number(uno("select count(*) from public.caja_movimientos"));
+
+      await d.eval((id) => { window.__toasts = []; document.querySelector(`[data-recibi="${id}"]`).click(); return true; }, TRB(1));
+      assert.ok(await esperarEn(d, () => window.__toasts.some((t) => /^Recibido/.test(t))));
+      assert.equal(uno(`select estado from public.trabajos_rapidos where id = '${TRB(1)}'`), "confirmado");
+      assert.equal(uno("select count(*) from public.caja_movimientos where tipo = 'ingreso' and monto = 250"), "1");
+      const tras = await vistaFin(d);
+      assert.deepEqual(tras.filas, ["Mec Uno · <img src=x onerror=alert(1)>Frenos · L 100 · Transferencia"], "el confirmado sale del recuadro");
+      assert.equal(await d.eval(async () => (await DB.getAll("caja_movimientos")).filter((m) => m.tipo === "ingreso" && m.monto === 250).length), 1, "el ingreso aparece en la caja");
+      assert.equal(await d.eval(() => window.__toasts.slice()).then((t) => t.includes("Recibido: L 250 entró a la caja")), true);
+
+      await d.eval((id) => { window.__toasts = []; document.querySelector(`[data-no-recibi="${id}"]`).click(); return true; }, TRB(2));
+      assert.ok(await esperarEn(d, () => document.getElementById("modalPrompt").classList.contains("active")), "pide el motivo");
+      await d.eval(() => { document.getElementById("promptInput").value = "No llegó la transferencia"; document.getElementById("btnPromptAceptar").click(); return true; });
+      assert.ok(await esperarEn(d, () => window.__toasts.some((t) => /no recibido/i.test(t))));
+      assert.equal(uno(`select estado || '|' || rechazo_motivo from public.trabajos_rapidos where id = '${TRB(2)}'`), "rechazado|No llegó la transferencia");
+      assert.equal(Number(uno("select count(*) from public.caja_movimientos")), cajaAntes + 1, "rechazar no toca la caja");
+      const fin = await vistaFin(d);
+      assert.deepEqual(fin.filas, []); assert.equal(fin.box, "none", "vacío = no se muestra");
+      assert.equal(await d.eval(async () => (await syncBd.outbox.todos()).length), 0);
+      assert.equal(uno(`select public.verificar_invariantes()::text || '|' || public.finanzas_invariantes()::text`), "[]|[]");
+    });
+
+    test("cancelar el motivo no rechaza nada; sin red la confirmación queda «pendiente de envío» y sube UNA vez aunque se pierda la respuesta", async () => {
+      pila.limpiar();
+      sembrarTrabajo(TRB(3), { descripcion: "Ajuste de cadena", precio: 80 });
+      const d = await abrirD("admin");
+      await vistaFin(d);
+      await d.eval((id) => { document.querySelector(`[data-no-recibi="${id}"]`).click(); return true; }, TRB(3));
+      assert.ok(await esperarEn(d, () => document.getElementById("modalPrompt").classList.contains("active")));
+      await d.eval(() => { document.getElementById("btnPromptCancelar").click(); return true; });
+      await new Promise((r) => setTimeout(r, 500));
+      assert.equal(uno(`select estado from public.trabajos_rapidos where id = '${TRB(3)}'`), "por_confirmar");
+      assert.equal(await d.eval(async () => (await syncBd.outbox.todos()).length), 0);
+
+      await d.eval(async (id) => { window.__sinRed = true; forcedOffline = true; window.__toasts = []; document.querySelector(`[data-recibi="${id}"]`).click(); return true; }, TRB(3));
+      assert.ok(await esperarEn(d, () => window.__toasts.some((t) => /Sin conexión/.test(t))));
+      const off = await d.eval(async () => { await renderPorConfirmar(); return document.querySelector("#finTrabajosPorConfirmar [data-trabajo-enviando]")?.textContent || null; });
+      assert.equal(off, "Recibido · pendiente de envío");
+      assert.equal(await d.eval(() => document.querySelectorAll("#finTrabajosPorConfirmar [data-recibi]").length), 0, "no se puede confirmar dos veces");
+      const v = await d.eval(async () => {
+        window.__sinRed = false; forcedOffline = false; window.__perderRespuestaDe = "confirmar_trabajo_rapido";
+        const vacia = await window.__esperarCola(70000);
+        return { vacia, rechazos: (await syncBd.outbox.todos()).filter((o) => o.estado === "rejected").length };
+      }, null, { plazoMs: 90000 });
+      assert.equal(v.vacia, true); assert.equal(v.rechazos, 0);
+      assert.equal(uno(`select estado from public.trabajos_rapidos where id = '${TRB(3)}'`), "confirmado");
+      assert.equal(uno("select count(*) from public.ventas"), "1", "respuesta perdida + reintento = UNA venta");
+      assert.equal(uno("select count(*) from public.caja_movimientos where monto = 80"), "1");
+    });
+
+    test("«Trabajos rápidos por mecánico» Hoy/Semana/Mes: «Mec Uno · 3 trabajos · L 700» y «1 por confirmar · L 100»; «Cobrar servicio» con Mec Uno suma, «Sin mecánico» no; sin red se dice", async () => {
+      pila.limpiar();
+      sembrarTrabajo(TRB(4), { descripcion: "Cambio de aceite", precio: 250 });
+      sembrarTrabajo(TRB(5), { descripcion: "Frenos", precio: 250 });
+      sembrarTrabajo(TRB(6), { descripcion: "Bujía", precio: 100 });
+      sembrarTrabajo(TRB(7), { mec: PERFILES.mecanico2, nombre: "Mec Dos", descripcion: "Luces", precio: 40 });
+      await decidir("confirmar_trabajo_rapido", { p_id: TRB(4) });
+      await decidir("confirmar_trabajo_rapido", { p_id: TRB(5) });
+      await decidir("rechazar_trabajo_rapido", { p_id: TRB(7), p_motivo: "No vino" });
+      const d = await abrirD("admin");
+      const antes = await vistaFin(d);
+      assert.deepEqual(antes.resumen, [["Mec Uno · 2 trabajos · L 500", "1 por confirmar · L 100"]]);
+
+      const sin = await cobrarServicio(d, { nombre: "Lavado", precio: 999, mecanico: null });
+      assert.equal(sin.visible, true); assert.equal(sin.elegido, "Sin mecánico", "por defecto «Sin mecánico»");
+      assert.deepEqual(sin.opciones, ["Sin mecánico", "Mec Dos", "Mec Uno"], "mecánicos activos de perfiles");
+      assert.equal(sin.cerrado, true, JSON.stringify(sin.toasts));
+      const con = await cobrarServicio(d, { nombre: "Ajuste de válvulas", precio: 200, mecanico: "Mec Uno" });
+      assert.equal(con.elegido, "Mec Uno"); assert.equal(con.cerrado, true, JSON.stringify(con.toasts));
+      assert.equal(uno(`select mecanico_id || '|' || mecanico from public.ventas where total = 200`), `${PERFILES.mecanico}|Mec Uno`);
+      assert.equal(uno(`select mecanico_id from public.ventas where total = 999`), PERFILES.admin, "«Sin mecánico» queda a nombre de quien cobra");
+
+      const v = await vistaFin(d);
+      assert.deepEqual(v.resumen, [["Mec Uno · 3 trabajos · L 700", "1 por confirmar · L 100"]]);
+      for (const p of ["semana", "mes", "hoy"]) {
+        const r = await resumenPeriodo(d, p);
+        assert.equal(r.activo, p);
+        assert.deepEqual(r.filas, [["Mec Uno · 3 trabajos · L 700", "1 por confirmar · L 100"]], p);
+      }
+      await d.eval(() => { window.__sinRed = true; forcedOffline = true; return true; });
+      const off = await vistaFin(d);
+      assert.equal(off.aviso, "El resumen se ve con conexión"); assert.deepEqual(off.resumen, []);
+      assert.deepEqual(off.filas, ["Mec Uno · Bujía · L 100 · Efectivo"], "el recuadro sigue con lo guardado aquí");
+    });
+
+    test("el cajero confirma y elige mecánico (los que conoce este dispositivo); el mecánico no ve nada de esto", async () => {
+      pila.limpiar();
+      sembrarTrabajo(TRB(8), { descripcion: "Cambio de aceite", precio: 250 });
+      const c = await abrirD("cajero");
+      const v = await vistaFin(c);
+      assert.deepEqual(v.filas, ["Mec Uno · Cambio de aceite · L 250 · Efectivo"]);
+      await c.eval((id) => { window.__toasts = []; document.querySelector(`[data-recibi="${id}"]`).click(); return true; }, TRB(8));
+      assert.ok(await esperarEn(c, () => window.__toasts.some((t) => /^Recibido/.test(t))));
+      assert.equal(uno(`select estado from public.trabajos_rapidos where id = '${TRB(8)}'`), "confirmado");
+      const s = await cobrarServicio(c, { nombre: "Revisión", precio: 150, mecanico: "Mec Uno" });
+      assert.equal(s.cerrado, true, JSON.stringify(s.toasts));
+      assert.equal(uno(`select mecanico_id from public.ventas where total = 150`), PERFILES.mecanico);
+      assert.deepEqual((await vistaFin(c)).resumen, [["Mec Uno · 2 trabajos · L 400", null]]);
+
+      sembrarTrabajo(TRB(9), { descripcion: "Frenos", precio: 100 });
+      const m = await abrirD("mecanico", { producto: "mecanico" });
+      const r = await m.eval(async () => {
+        await syncMotor.pull("trabajos_rapidos");
+        await renderTrabajosFinanzas();
+        return { box: document.getElementById("finTrabajosBox")?.style.display ?? "none", boxRes: document.getElementById("finTrabajosResumenBox")?.style.display ?? "none",
+          filas: document.querySelectorAll("#finTrabajosPorConfirmar [data-recibi]").length, puede: puedeDecidirTrabajos() };
+      });
+      assert.deepEqual(r, { box: "none", boxRes: "none", filas: 0, puede: false });
+    });
+  });
+}
