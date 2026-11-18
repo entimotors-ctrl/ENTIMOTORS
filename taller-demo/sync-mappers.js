@@ -517,8 +517,7 @@
      enviar_mensaje y se marcan leídos con marcar_mensaje_leido, ambas por el outbox (ver app.js). RLS decide qué baja: el
      destinatario (mecánico activo) o el administrador. La relación con la orden/cita viaja como uid (ordenUid/citaUid) y se
      resuelve al mostrar con el mapa: no se declara como fk para no dejar «pendiente» un mensaje de una orden que ya no es suya.
-     store: el almacén `auditoria` de la caché de sync (creado en v1 y nunca usado por ella): así la base local NO sube de
-     versión y volver a la 3.14.1 no la encuentra «más nueva» (VersionError → modo local). Ver SyncDB.ALMACEN_MENSAJES. */
+     store: el almacén `auditoria` de la caché de sync (creado en v1 y nunca usado por ella), donde ya viven los mensajes. Ver SyncDB.ALMACEN_MENSAJES. */
   var ms2 = function (v) { return v ? new Date(v).getTime() : null; };
   mappers.mensajes = {
     entidad: "mensajes", tabla: "mensajes", store: (global.SyncDB && global.SyncDB.ALMACEN_MENSAJES) || "auditoria", soloLectura: true,

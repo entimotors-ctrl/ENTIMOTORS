@@ -31,9 +31,9 @@
      recargar ni al cambiar de usuario, y no forma parte de ningún respaldo (el respaldo es de la base de siempre): ni se
      restaura de un archivo ni se copia a otro equipo (SYNC-9). Otro perfil de navegador = otro almacenamiento = otro id. */
   var NOMBRE_DISPOSITIVO = "entimotors_dispositivo";
-  /* 3.15 (Bloque 3): los mensajes admin → mecánico viven en el almacén `auditoria`, que existe desde v1 y la caché de sync nunca
-     usó (la bitácora local va en la base de siempre). Crear un almacén nuevo exigiría subir a v2, y la 3.14.1 (VERSION = 1) ya
-     no podría abrir una base «más nueva» (VersionError) → caería a modo local: justo el fallo silencioso que este bloque cierra. */
+  /* Los mensajes admin → mecánico (3.15, Bloque 3) viven en el almacén `auditoria`, que existe desde v1 y la caché de sync nunca usó
+     (la bitácora local va en la base de siempre). Siguen ahí porque sus datos ya están en ese almacén: moverlos no aporta nada. La base
+     subió a v2 en 3.17.0 solo para agregar `trabajos_rapidos`. */
   var ALMACEN_MENSAJES = "auditoria";
   var ESPERA_BLOQUEO_MS = 4000;
 
