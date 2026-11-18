@@ -569,13 +569,26 @@ for (const nav of NAVS) {
       const off = await d.eval(async () => { await renderPorConfirmar(); return document.querySelector("#finTrabajosPorConfirmar [data-trabajo-enviando]")?.textContent || null; });
       assert.equal(off, "Recibido · pendiente de envío");
       assert.equal(await d.eval(() => document.querySelectorAll("#finTrabajosPorConfirmar [data-recibi]").length), 0, "no se puede confirmar dos veces");
+      // solo se ENVÍA la cola (flush, sin la descarga correctiva de sincronizar): lo que pone al día la pantalla es el aviso rpc-ok
       const v = await d.eval(async () => {
         window.__sinRed = false; forcedOffline = false; window.__perderRespuestaDe = "confirmar_trabajo_rapido";
-        const vacia = await window.__esperarCola(70000);
+        const hasta = Date.now() + 70000;
+        let vacia = false;
+        while (Date.now() < hasta && !vacia) {
+          await syncMotor.flush();
+          vacia = !(await syncBd.outbox.todos()).some((o) => o.estado === "pending" || o.estado === "syncing");
+          if (!vacia) await new Promise((r) => setTimeout(r, 300));
+        }
         return { vacia, rechazos: (await syncBd.outbox.todos()).filter((o) => o.estado === "rejected").length };
       }, null, { plazoMs: 90000 });
       assert.equal(v.vacia, true); assert.equal(v.rechazos, 0);
       assert.equal(uno(`select estado from public.trabajos_rapidos where id = '${TRB(3)}'`), "confirmado");
+      // al salir de la cola, la tarjeta NO vuelve a ofrecer los botones: el trabajo baja confirmado, la fila se va sola y el ingreso aparece
+      assert.ok(await esperarEn(d, async () => !document.querySelector("#finTrabajosPorConfirmar [data-trabajo-texto]")
+        && document.getElementById("finTrabajosBox").style.display === "none"
+        && !(await trabajosRapidosLocales()).some((t) => t.estado === "por_confirmar")
+        && (await DB.getAll("caja_movimientos")).some((m) => m.tipo === "ingreso" && m.monto === 80), 8000), "se pone al día sin esperar la descarga periódica");
+      assert.equal(await d.eval(() => document.querySelectorAll("#finTrabajosPorConfirmar [data-recibi]").length), 0);
       assert.equal(uno("select count(*) from public.ventas"), "1", "respuesta perdida + reintento = UNA venta");
       assert.equal(uno("select count(*) from public.caja_movimientos where monto = 80"), "1");
     });

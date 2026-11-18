@@ -859,6 +859,9 @@ async function prepararModoNube(session) {
     });
   }
   syncMotor.onCambio((ev) => { if (ev.tipo === "rpc-ok" && ev.datos?.rpc === "enviar_mensaje" && ev.datos.resultado?.id) recibirAviso({ e: "mensajes", id: ev.datos.resultado.id }); });
+  // 3.17.0: una decisión de trabajo rápido que esperaba la red ya llegó → bajar el trabajo, la venta y su ingreso (si no, la tarjeta volvería
+  // a ofrecer «Recibí el dinero» con datos viejos y la caja no tendría el ingreso hasta la próxima descarga)
+  syncMotor.onCambio((ev) => { if (ev.tipo === "rpc-ok" && RPC_DECIDIR_TRABAJO.includes(ev.datos?.rpc)) trasDecisionEnviada(ev.datos.op_id); });
   /* Bootstrap (SYNC-5 sección 10): con cursor vacío, pull() pagina desde el principio. Si no hay red, sigue igual — arrancar() reintentará.
      3.15 (Bloque 7) · ARRANQUE EN CALIENTE DEL TALLER: si ESTE dispositivo ya completó la descarga inicial en una sesión anterior, la app se
      pinta con lo que ya tiene guardado y la puesta al día corre en segundo plano, en el MISMO orden de siempre (descarga → ciclo del motor
@@ -8008,6 +8011,13 @@ function conectarAccionesCajaNube(body, ventasPorId) {
 const RPC_DECIDIR_TRABAJO = ["confirmar_trabajo_rapido", "rechazar_trabajo_rapido"];
 function puedeDecidirTrabajos() { return finanzasNube() && !!syncBd && (esAdmin() || esCajero()); }
 function lempirasCorto(n) { const v = Number(n) || 0; return "L " + (Number.isInteger(v) ? String(v) : v.toFixed(2)); }
+/* Las decisiones tomadas en línea las pone al día decidirTrabajoRapido; las que salieron de la cola después, este manejador (rpc-ok). */
+const decisionesEnPantalla = new Set();
+async function trasDecisionEnviada(opId) {
+  if (decisionesEnPantalla.has(opId)) return;
+  await bajarNube(["trabajos_rapidos", "ventas_rapidas", "caja_movimientos"]);
+  if (document.getElementById("view-finanzas")?.classList.contains("active")) renderFinanzas(); else renderPorConfirmar();
+}
 let trabajosFinanzasPullEn = 0;
 let periodoTrabajos = "hoy";
 async function renderTrabajosFinanzas(sinPull) {
@@ -8058,7 +8068,11 @@ async function decidirTrabajoRapido(uid, confirmar) {
   let r;
   try {
     const op = confirmar ? syncFin.construir.confirmarTrabajoRapido({ trabajoUid: uid, deviceId }) : syncFin.construir.rechazarTrabajoRapido({ trabajoUid: uid, motivo, deviceId });
+    op.meta.op_id = SyncDB.uuid();
+    decisionesEnPantalla.add(op.meta.op_id);
     r = await ejecutarFinanciera(op, confirmar ? "confirmar el trabajo" : "rechazar el trabajo");
+    // en línea ya se resolvió aquí; si quedó pendiente, el envío posterior lo pone al día el manejador de rpc-ok
+    if (r.estado !== "ok") decisionesEnPantalla.delete(op.meta.op_id);
   } catch (e) {
     toast((confirmar ? "No se confirmó: " : "No se rechazó: ") + e.message, "off");
     await bajarNube(["trabajos_rapidos"]);
