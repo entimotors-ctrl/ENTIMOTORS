@@ -24,8 +24,8 @@
   "runtime_files": [
     {
       "path": "taller-demo/app.js",
-      "sha256": "42790e9333eab0257726f339f78ceba54cbb08f0ed4b88c6217433c5f18f0d4f",
-      "bytes": 612543
+      "sha256": "7edf7e259e79f1d8e07cc8f073ff11a984054cd3b0c5a2fa99db89d04175eb06",
+      "bytes": 617560
     },
     {
       "path": "taller-demo/auth.js",
@@ -119,8 +119,8 @@
     },
     {
       "path": "taller-demo/index.html",
-      "sha256": "1d3e63862c01c70f13056802bbedbb4c5886c6020258e6ea092019cffbc2ada4",
-      "bytes": 310537
+      "sha256": "abdc8457cff4266511aa61f0b9504fcd137715569548f5587e01bf475a13f011",
+      "bytes": 310945
     },
     {
       "path": "taller-demo/manifest.json",
@@ -164,8 +164,8 @@
     },
     {
       "path": "taller-demo/sync-db.js",
-      "sha256": "c7ccabd637638afc0c43fc6953c293b61c155293120d3ae6fcb24f5454c9ba5d",
-      "bytes": 17921
+      "sha256": "554b6ae805f3d9b650c1e0047dff0cb71a795a9d20908578bbda70853c49f771",
+      "bytes": 18102
     },
     {
       "path": "taller-demo/sync-engine.js",
@@ -174,8 +174,8 @@
     },
     {
       "path": "taller-demo/sync-finanzas.js",
-      "sha256": "d02d6899ffad16fa2e59cb90f7c486391e5fa6b8a6d6f7ae1b16916607eaf14f",
-      "bytes": 24090
+      "sha256": "bbd49d403fa939aacfa85f0331bb1400d7e78ad5ddead95fd46a06afe7facf7d",
+      "bytes": 25088
     },
     {
       "path": "taller-demo/sync-fotos.js",
@@ -257,6 +257,11 @@
       "bytes": 9595
     },
     {
+      "path": "pruebas/multiusuario/32-toast-xss-nombres.test.mjs",
+      "sha256": "6932b4563d55843e329d8c97189648567e898e19f24ec519dde96ad1fc310c54",
+      "bytes": 6649
+    },
+    {
       "path": "pruebas/multiusuario/browser/browser-runner.mjs",
       "sha256": "33f9a0b4f4c0293ba19011962b5a2c95b2fef31df71d9038e02bf9f3d79c8597",
       "bytes": 18623
@@ -278,13 +283,18 @@
     },
     {
       "path": "pruebas/sync/README.md",
-      "sha256": "2ef4ec8a8e6448c6357e00c6838a75775db7273ca07f69c5d79b184a84d1432b",
-      "bytes": 14800
+      "sha256": "e43c99be4682b23cdd43df9212ce0a5f0497f39989385606371b24f0ec98a3f8",
+      "bytes": 15527
+    },
+    {
+      "path": "pruebas/sync/browser/b17-cliente-3161-con-17a.test.mjs",
+      "sha256": "2ae32580c6129723583673ebfc6ace8c1ea44363e9ebb654e628b0cbc133c220",
+      "bytes": 9154
     },
     {
       "path": "pruebas/sync/browser/b17-parte-b-app-real.test.mjs",
-      "sha256": "625ea3fcfddc5fd7fa8b86c46388aa38f02c033c20a2163a33ee47e5a7a91224",
-      "bytes": 48225
+      "sha256": "d8d96c4a789071cab80cb52a57707a63a330868d1c49871bec6d6ade9a088922",
+      "bytes": 57074
     },
     {
       "path": "pruebas/sync/browser/lib/pila.mjs",
@@ -298,8 +308,8 @@
     },
     {
       "path": "pruebas/sync/node/b17-parte-b.test.mjs",
-      "sha256": "cee11fdfcea28f461195a32444bf68bb293a7dcd4eb79e1c8c8de88ed4ff727e",
-      "bytes": 11307
+      "sha256": "321c3000bd09ea19a0ca5853186fdb0184b3112429f10c22fb3f0977bee7621f",
+      "bytes": 12986
     },
     {
       "path": "pruebas/sync/node/b3-realtime-cliente.test.mjs",
@@ -355,8 +365,8 @@
   "database_files": [
     {
       "path": "taller-demo/supabase/sync/sync-17a-parte-b.sql",
-      "sha256": "32dd7a76827735abc9732b5792541b507986ab8d5b45f99bd720c20183de8590",
-      "bytes": 37325
+      "sha256": "86f73405799dde841defbe14c938e428fe60162c4af1e3296ff1477266da60a8",
+      "bytes": 37709
     },
     {
       "path": "taller-demo/supabase/sync/sync-17a-rollback.sql",
