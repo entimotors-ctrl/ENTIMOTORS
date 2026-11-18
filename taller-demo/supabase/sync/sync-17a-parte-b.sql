@@ -138,8 +138,9 @@ BEGIN
   -- contado: compensa el ingreso VIVO de la orden. sync_compensar_caja salta lo ya compensado (reaperturas anteriores), así que cada
   -- ingreso recibe exactamente una compensación aunque la orden se reabra varias veces o se anule después.
   v_comp := public.sync_compensar_caja('orden_id', p_orden_id, 'Reverso de orden', clock_timestamp(), 'Reapertura de orden #' || substr(p_orden_id::text, 1, 8));
-  -- crédito: se anula con sus abonos compensados (el stock no vuelve: la orden sigue usando los repuestos)
-  FOR v_cred IN SELECT id FROM public.creditos WHERE orden_id = p_orden_id AND NOT anulado ORDER BY id LOOP
+  -- crédito: se anula con sus abonos compensados (el stock no vuelve: la orden sigue usando los repuestos). FOR UPDATE: un abono en curso
+  -- (sync_abonar bloquea el crédito, no la orden) termina antes y su abono se ve y se compensa; nunca queda un abono vivo en un crédito anulado.
+  FOR v_cred IN SELECT id FROM public.creditos WHERE orden_id = p_orden_id AND NOT anulado ORDER BY id FOR UPDATE LOOP
     v_comp := v_comp + public.sync_reversar_credito_i(v_cred.id, v_rev, p_motivo, false);
   END LOOP;
 
@@ -156,6 +157,57 @@ END
 $function$;
 REVOKE EXECUTE ON FUNCTION public.reabrir_orden(uuid,uuid,text,uuid,text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.reabrir_orden(uuid,uuid,text,uuid,text) TO authenticated, service_role;
+
+-- anular_orden: la de 15b, IDÉNTICA salvo el FOR UPDATE de su bucle de créditos: misma carrera que en reabrir_orden con
+-- un abono concurrente (abono vivo en un crédito anulado). El rollback devuelve la de 15b literal (md5(prosrc) igual).
+CREATE OR REPLACE FUNCTION public.anular_orden(p_op uuid, p_orden_id uuid, p_motivo text, p_devolver_stock boolean DEFAULT false,
+    p_autorizacion uuid DEFAULT NULL, p_device text DEFAULT NULL)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
+AS $function$
+DECLARE v_prev jsonb; v_hash text; o record; a record; v_dinero boolean; v_rev uuid; v_cred record; v_comp numeric := 0; v_res jsonb; v_modo text; v_aut uuid;
+        it record; v_dev numeric := 0;
+BEGIN
+  IF COALESCE(length(btrim(p_motivo)), 0) < 3 THEN RAISE EXCEPTION 'El motivo es obligatorio' USING ERRCODE = '22023'; END IF;
+  v_hash := md5(jsonb_build_array(p_orden_id, p_motivo, p_devolver_stock)::text);
+  v_prev := public.sync_op_iniciar(p_op, 'anular_orden', v_hash);
+  IF v_prev IS NOT NULL THEN RETURN v_prev || jsonb_build_object('repetida', true); END IF;
+  SELECT * INTO o FROM public.ordenes WHERE id = p_orden_id FOR UPDATE;
+  IF NOT FOUND OR o.deleted_at IS NOT NULL THEN RAISE EXCEPTION 'La orden no existe' USING ERRCODE = '23503'; END IF;
+  IF o.anulada THEN RAISE EXCEPTION 'La orden ya está anulada' USING ERRCODE = '22000'; END IF;
+  v_dinero := o.finalizada OR EXISTS (SELECT 1 FROM public.caja_movimientos c WHERE c.orden_id = p_orden_id)
+              OR EXISTS (SELECT 1 FROM public.creditos c WHERE c.orden_id = p_orden_id);
+  IF NOT v_dinero THEN
+    IF NOT public.es_admin() THEN RAISE EXCEPTION 'Solo el administrador elimina órdenes' USING ERRCODE = '42501'; END IF;
+    v_modo := 'eliminar';
+    v_rev := public.sync_registrar_reverso('orden', 'ordenes', p_orden_id, p_motivo, p_op, p_device, NULL, true, NULL, jsonb_build_object('modo', v_modo));
+    -- 3.15: vuelve EXACTAMENTE lo aplicado de cada renglón (0 si su presupuesto nunca se aprobó); antes se devolvía la cantidad completa
+    FOR it IN SELECT id FROM public.orden_items WHERE orden_id = p_orden_id AND inventario_id IS NOT NULL ORDER BY inventario_id, id LOOP
+      v_dev := v_dev - public.sync_reconciliar_renglon(it.id, 0, p_op, v_rev, p_motivo);
+    END LOOP;
+    UPDATE public.ordenes SET deleted_at = clock_timestamp(), last_op_id = p_op WHERE id = p_orden_id;
+  ELSE
+    v_modo := 'anular';
+    SELECT * INTO a FROM jsonb_to_record(public.sync_autorizar(p_autorizacion, 'anular_orden', 'ordenes', p_orden_id, p_op, NULL, p_device)) AS x(o_autorizado uuid, o_admin boolean);
+    v_aut := a.o_autorizado;
+    v_rev := public.sync_registrar_reverso('orden', 'ordenes', p_orden_id, p_motivo, p_op, p_device, a.o_autorizado, a.o_admin, p_autorizacion, jsonb_build_object('modo', v_modo, 'devolver_stock', p_devolver_stock));
+    v_comp := public.sync_compensar_caja('orden_id', p_orden_id, 'Reverso de orden', clock_timestamp(), 'Anulación de orden #' || substr(p_orden_id::text, 1, 8));
+    FOR v_cred IN SELECT id FROM public.creditos WHERE orden_id = p_orden_id AND NOT anulado FOR UPDATE LOOP
+      v_comp := v_comp + public.sync_reversar_credito_i(v_cred.id, v_rev, p_motivo, false);
+    END LOOP;
+    IF p_devolver_stock THEN
+      FOR it IN SELECT id FROM public.orden_items WHERE orden_id = p_orden_id AND inventario_id IS NOT NULL ORDER BY inventario_id, id LOOP
+        v_dev := v_dev - public.sync_reconciliar_renglon(it.id, 0, p_op, v_rev, p_motivo);
+      END LOOP;
+    END IF;
+    UPDATE public.ordenes SET anulada = true, anulada_en = clock_timestamp(), last_op_id = p_op WHERE id = p_orden_id;
+  END IF;
+  PERFORM public.sync_auditar('anular-orden', 'ordenes', p_orden_id::text, v_modo || ': ' || p_motivo || ' · devuelto al inventario ' || v_dev, p_op, p_device, v_aut);
+  v_res := jsonb_build_object('reverso_id', v_rev, 'modo', v_modo, 'compensado', v_comp, 'devuelto', v_dev, 'repetida', false);
+  RETURN public.sync_op_guardar(p_op, 'anular_orden', v_hash, p_device, v_res);
+END
+$function$;
+REVOKE EXECUTE ON FUNCTION public.anular_orden(uuid,uuid,text,boolean,uuid,text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.anular_orden(uuid,uuid,text,boolean,uuid,text) TO authenticated, service_role;
 
 INSERT INTO public.sync_fases (fase) VALUES ('17a') ON CONFLICT (fase) DO NOTHING;
 DO $post$

@@ -719,6 +719,40 @@ fase15g() {
   "$AQUI/entorno-local.sh" borra t_15g_a >/dev/null; "$AQUI/entorno-local.sh" borra t_15g_ref >/dev/null
 }
 
+# 3.17.0 · carrera real: un abono en curso (sesión A, transacción abierta) mientras otra sesión reabre o anula la orden de ese crédito.
+# El abono tiene que verse y compensarse exactamente una vez (nunca un abono vivo en un crédito anulado). Requiere las cuentas del prelude.
+concurrencia17a() {
+  local db="$1" r tmp accion orden op_ab op_x aut cred llamada
+  tmp=$(mktemp -d)
+  sesion() { echo "SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-00000000000$1', false), set_config('request.jwt.claims', '{\"sub\":\"00000000-0000-4000-8000-00000000000$1\",\"role\":\"authenticated\"}', false), set_config('role', 'authenticated', false);"; }
+  "${PSQL[@]}" -U supabase_admin -d "$db" -q -c "INSERT INTO public.ordenes (id, estado, falla) VALUES ('00000000-0000-4000-9000-000000097001', 'entregado', 'carrera reabrir'), ('00000000-0000-4000-9000-000000097002', 'entregado', 'carrera anular');
+    INSERT INTO public.orden_items (orden_id, nombre, cantidad, precio, tipo) VALUES ('00000000-0000-4000-9000-000000097001', 'MO', 1, 1000, 'mano_obra'), ('00000000-0000-4000-9000-000000097002', 'MO', 1, 1000, 'mano_obra');
+    SELECT public.pin_guardar('00000000-0000-4000-8000-000000000001', 'scrypt\$32768\$8\$1\$c2FsLXNhbC0xN2E=\$aGFzaA==', '00000000-0000-4000-8000-000000000001', 'pin');" >/dev/null
+  { sesion 2; echo "SELECT public.finalizar_orden('00000000-0000-4000-9000-000000097101', '00000000-0000-4000-9000-000000097001', 'credito');
+                    SELECT public.finalizar_orden('00000000-0000-4000-9000-000000097102', '00000000-0000-4000-9000-000000097002', 'credito');"; } | "${PSQL[@]}" -U supabase_admin -d "$db" -At >/dev/null
+  for accion in reabrir_orden anular_orden; do
+    if [ "$accion" = reabrir_orden ]; then orden=00000000-0000-4000-9000-000000097001; op_ab=00000000-0000-4000-9000-000000097201; op_x=00000000-0000-4000-9000-000000097301
+    else orden=00000000-0000-4000-9000-000000097002; op_ab=00000000-0000-4000-9000-000000097202; op_x=00000000-0000-4000-9000-000000097302; fi
+    cred=$("${PSQL[@]}" -U supabase_admin -d "$db" -At -c "SELECT id FROM public.creditos WHERE orden_id = '$orden' AND NOT anulado")
+    aut=$("${PSQL[@]}" -U supabase_admin -d "$db" -At -c "SELECT public.pin_emitir_autorizacion('00000000-0000-4000-8000-000000000001', 'admin', '00000000-0000-4000-8000-000000000001', '$accion', 'ordenes', '$orden', 'dev-1', (SELECT version FROM public.admin_pin WHERE perfil_id = '00000000-0000-4000-8000-000000000001'), NULL, 90, NULL)->>'autorizacion_id'")
+    if [ "$accion" = reabrir_orden ]; then llamada="SELECT public.reabrir_orden('$op_x', '$orden', 'carrera con abono', '$aut', 'dev-1');"
+    else llamada="SELECT public.anular_orden('$op_x', '$orden', 'carrera con abono', false, '$aut', 'dev-1');"; fi
+    { sesion 2; echo "BEGIN; SELECT public.registrar_abono_v2('$op_ab', '$cred', 200, 'efectivo'); SELECT pg_sleep(2); COMMIT;"; } | "${PSQL[@]}" -U supabase_admin -d "$db" -At > "$tmp/a.txt" 2>&1 &
+    local p1=$!; sleep 0.6
+    { sesion 1; echo "$llamada"; } | "${PSQL[@]}" -U supabase_admin -d "$db" -At > "$tmp/b.txt" 2>&1
+    wait $p1
+    r=$("${PSQL[@]}" -U supabase_admin -d "$db" -At -c "SELECT (SELECT anulado FROM public.creditos WHERE id = '$cred')
+        || '|' || (SELECT count(*) FROM public.abonos WHERE credito_id = '$cred' AND NOT anulado)
+        || '|' || (SELECT count(*) FROM public.caja_movimientos c JOIN public.caja_movimientos x ON x.id = c.reverso_de WHERE x.id_abono = '$op_ab')
+        || '|' || (SELECT count(*) FROM public.caja_movimientos WHERE id_abono = '$op_ab' AND reverso_de IS NULL)")
+    if [ "$r" = "true|0|1|1" ] && grep -q "repetida" "$tmp/b.txt"; then ok "carrera $accion ↔ abono en curso: el abono de 200 queda anulado y compensado UNA vez (crédito anulado, ningún abono vivo)"
+    else mal "carrera $accion ↔ abono: anulado|abonos vivos|compensaciones|ingresos = $r · A: $(tr '\n' ' ' < "$tmp/a.txt" | cut -c1-160) · B: $(tr '\n' ' ' < "$tmp/b.txt" | cut -c1-200)"; fi
+  done
+  r=$("${PSQL[@]}" -U supabase_admin -d "$db" -At -c "SELECT public.verificar_invariantes()::text || ' ' || public.finanzas_invariantes()::text")
+  [ "$r" = "[] []" ] && ok "carreras: verificar_invariantes() y finanzas_invariantes() vacías" || mal "carreras: invariantes $r"
+  rm -rf "$tmp"
+}
+
 # 3.17.0 · Parte B · sync-17a (entrada de mercancía, reabrir orden cobrada; las tareas siguientes añaden secciones al mismo archivo).
 fase17a() {
   echo "== 3.17.0 · Parte B · entrada de mercancía sin PIN y reabrir orden cobrada (sync-17a) =="
@@ -744,13 +778,17 @@ fase17a() {
   h_ref=$(q t_17a_ref "SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.sync_accion_destructiva(text)'::regprocedure")
   h_b=$(q t_17a_b "SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.sync_accion_destructiva(text)'::regprocedure")
   [ -n "$h_ref" ] && [ "$h_ref" = "$h_b" ] && ok "rollback: sync_accion_destructiva vuelve a la de 15e (md5 $h_b)" || mal "rollback: sync_accion_destructiva md5 $h_b ≠ 15e $h_ref"
+  h_ref=$(q t_17a_ref "SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.anular_orden(uuid,uuid,text,boolean,uuid,text)'::regprocedure")
+  h_b=$(q t_17a_b "SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.anular_orden(uuid,uuid,text,boolean,uuid,text)'::regprocedure")
+  [ -n "$h_ref" ] && [ "$h_ref" = "$h_b" ] && ok "rollback: anular_orden vuelve a la de 15b (md5 $h_b)" || mal "rollback: anular_orden md5 $h_b ≠ 15b $h_ref"
   s=$(correr t_17a_b "$SQLDIR/sync-17a-parte-b.sql") && ok "forward otra vez tras el rollback" || mal "no re-aplica tras rollback: $(tail -3 <<<"$s")"
   # las pruebas de finanzas de 15e (dinero no duplicado, invariantes, concurrencia) siguen pasando sobre la cadena + 17a
   pruebas t_17a_b "$AQUI/sql/15e-finanzas.test.sql"
   concurrencia15e t_17a_b
+  concurrencia17a t_17a_b
   # con una orden reabierta el rollback se niega, también forzado (no hay vuelta segura a 15e: ver el encabezado del rollback)
   q t_17a_b "UPDATE public.ordenes SET reaperturas = 1 WHERE id = '00000000-0000-4000-9000-000000098001'" >/dev/null
-  s=$(correr t_17a_b "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "SYNC-17A ROLLBACK STOP: hay 1 orden(es) reabierta" <<<"$s" && ok "rollback se NIEGA con una orden reabierta" || mal "rollback no se negó con una orden reabierta: $(tail -3 <<<"$s")"
+  s=$(correr t_17a_b "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "SYNC-17A ROLLBACK STOP: hay [0-9]* orden(es) reabierta" <<<"$s" && ok "rollback se NIEGA con una orden reabierta" || mal "rollback no se negó con una orden reabierta: $(tail -3 <<<"$s")"
   s=$(PGOPTIONS="-c sync.forzar_rollback=si" correr t_17a_b "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "SYNC-17A ROLLBACK STOP" <<<"$s" && ok "…y también forzado (sync.forzar_rollback=si)" || mal "el rollback forzado no se negó con una orden reabierta: $(tail -3 <<<"$s")"
   [ "$(q t_17a_b "SELECT count(*) FROM pg_indexes WHERE indexname = 'caja_un_ingreso_por_orden_cobro'")" = "1" ] && ok "…sin tocar nada (la garantía de 17a sigue)" || mal "el rollback rechazado dejó cambios"
   "$AQUI/entorno-local.sh" borra t_17a_b >/dev/null; "$AQUI/entorno-local.sh" borra t_17a_ref >/dev/null
