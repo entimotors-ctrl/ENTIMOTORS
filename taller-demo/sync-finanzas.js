@@ -119,6 +119,21 @@
           p_occurred_at: o.ocurrioEn, p_device: o.deviceId || null,
         } };
       },
+      /* 3.17 (Parte B): entrada de mercancía. Suma stock sin motivo ni PIN (admin y cajero) y SÍ puede esperar la señal en la cola:
+         la nube suma la cantidad una sola vez (p_op) y, si el costo cambió, actualiza el costo del producto. */
+      entradaStock: function (o) {
+        if (!o.inventarioUid) falla("El repuesto todavía no tiene identidad en la nube");
+        var cantidad = Number(o.cantidad);
+        if (o.cantidad === null || o.cantidad === undefined || o.cantidad === "" || !isFinite(cantidad) || !(cantidad > 0)) falla("La cantidad debe ser mayor a cero");
+        var costo = null;
+        if (o.costo !== null && o.costo !== undefined && String(o.costo).trim() !== "") {
+          costo = Number(o.costo);
+          if (!isFinite(costo) || costo < 0) falla("El costo no puede ser negativo");
+        }
+        return { rpc: "registrar_entrada_stock", meta: { entidad: "inventario", uid: o.inventarioUid }, params: {
+          p_inventario_id: o.inventarioUid, p_cantidad: cantidad, p_costo: costo, p_nota: texto(o.nota), p_occurred_at: o.ocurrioEn, p_device: o.deviceId || null,
+        } };
+      },
       /* 3.15 (Bloque 2): cada renglón de la orden lleva su TIPO. El stock NO se decide aquí: el servidor descuenta solo si el
          presupuesto está aprobado (y exactamente la diferencia); pendiente/rechazado no tocan el inventario. */
       itemOrden: function (o) {

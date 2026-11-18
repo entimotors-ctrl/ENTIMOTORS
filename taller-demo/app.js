@@ -6819,8 +6819,8 @@ document.getElementById("btnAjustarStock").addEventListener("click", async () =>
 });
 /* 3.16 (cambio 8) · entrada de mercancía. Recibir lo que llegó es lo más común del inventario y antes solo se podía con
    «Ajustar stock» (pensado para corregir errores) o cambiando la cantidad en Editar, y los dos pedían un motivo. Aquí no:
-   el motivo lo escribe el sistema. En modo nube viaja por el mismo ajustar_stock con delta (el servidor no tiene todavía una
-   acción propia de entrada, así que el cajero sigue necesitando el PIN); sin nube suma directo y lo anota en la auditoría. */
+   el motivo lo escribe el sistema. En modo nube (3.17) viaja por registrar_entrada_stock: sin PIN para el cajero, en la cola si no
+   hay señal, y el costo lo cambia la misma RPC; sin nube suma directo y lo anota en la auditoría. */
 function puedeDarEntrada() { return ["admin", "cajero"].includes(currentUser?.rol); }
 let entradaRepuestoId = null;
 function cantidadEntrada() { return Number(String(document.getElementById("entradaCantidad").value).replace(",", ".")); }
@@ -6864,18 +6864,24 @@ alHacerClicUnaVez(document.getElementById("btnGuardarEntrada"), async () => {
   if (costo !== null && (!Number.isFinite(costo) || costo < 0)) { error.textContent = "El costo no puede ser negativo."; return; }
   const nota = document.getElementById("entradaNota").value.trim();
   const antes = Number(r.cantidad) || 0;
-  const motivo = "Entrada de mercancía" + (nota ? ": " + nota : "");
   if (finanzasNube()) {
-    if (!(await accionAutorizada((d) => syncFin.construir.ajusteStock(d), { inventarioUid: r.uid, delta: n, motivo }, ["inventario"], `Entrada registrada: quedan ${antes + n}`))) return;
+    // 3.17: la nube suma la entrada y, si el costo cambió, también el costo del producto; el cajero ya no necesita el PIN y,
+    // sin señal, queda en la cola y sube sola. Lo que se ve es siempre la existencia de la nube (nunca se suma aquí).
+    let res;
+    try {
+      const op = syncFin.construir.entradaStock({ inventarioUid: r.uid, cantidad: n, costo, nota, ocurrioEn: new Date().toISOString(), deviceId: await syncBd.deviceId() });
+      res = await ejecutarFinanciera(op, "registrar la entrada");
+    } catch (e) { error.textContent = e.message; return; }
+    if (res.estado === "ok") {
+      await bajarNube(["inventario"]);
+      const nuevo = await DB.get("inventario", r.id);
+      toast(`Entrada registrada: quedan ${nuevo ? nuevo.cantidad : antes + n}`);
+    } else toast("Entrada guardada: se sube cuando vuelva la señal", "off");
   } else {
     await DB.save("inventario", { ...r, cantidad: antes + n });
+    if (costo !== null && costo !== Number(r.costoCompra || 0)) await DB.save("inventario", { ...(await DB.get("inventario", r.id)), costoCompra: costo });
     await registrarAuditoria("entrada_stock", "inventario", r.id, `${r.nombre}: +${n} (${antes} → ${antes + n})${nota ? " · " + nota : ""}`);
     toast(`Entrada registrada: quedan ${antes + n}`);
-  }
-  // el costo es dato del maestro (no del ledger de stock): se guarda aparte, sobre el registro ya bajado de la nube
-  if (costo !== null && costo !== Number(r.costoCompra || 0)) {
-    const fresco = await DB.get("inventario", r.id);
-    if (fresco) await DB.save("inventario", { ...fresco, costoCompra: costo });
   }
   markDirty();
   document.getElementById("modalEntrada").classList.remove("active");
