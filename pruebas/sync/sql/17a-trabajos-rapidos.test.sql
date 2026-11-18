@@ -160,9 +160,9 @@ BEGIN
     t.estado = 'confirmado' AND t.venta_id = v.id AND t.decidido_por = pg_temp.uid(2) AND t.decidido_en IS NOT NULL AND t.rechazo_motivo IS NULL);
   PERFORM pg_temp.t('respuesta {trabajo_id, venta_id, repetida false}',
     (r->>'trabajo_id')::uuid = pg_temp.id(3701) AND (r->>'venta_id') IS NOT NULL AND (r->>'repetida')::boolean = false);
-  PERFORM pg_temp.t('venta de L 250, efectivo, mecanico_id = M1 y su nombre, «Trabajo rápido», con occurred_at del trabajo',
+  PERFORM pg_temp.t('venta de L 250, efectivo, mecanico_id = M1 y su nombre, «Trabajo rápido», fechada al CONFIRMAR (no al registrar)',
     v.total = 250 AND v.metodo_pago = 'efectivo' AND v.mecanico_id = pg_temp.uid(3) AND v.mecanico = 'Usuario 3' AND v.cliente_nombre = 'Trabajo rápido'
-    AND NOT v.anulada AND v.occurred_at = t.occurred_at);
+    AND NOT v.anulada AND v.occurred_at > t.occurred_at AND v.occurred_at <= t.decidido_en);
   PERFORM pg_temp.t('un renglón sin inventario: «Cambio de aceite» 1 × 250',
     (SELECT count(*) FROM public.venta_items WHERE venta_id = v.id) = 1
     AND (SELECT inventario_id IS NULL AND nombre = 'Cambio de aceite' AND cantidad = 1 AND precio = 250 FROM public.venta_items WHERE venta_id = v.id));
@@ -281,6 +281,32 @@ BEGIN
   PERFORM pg_temp.t('…pero se puede rechazar', (SELECT estado FROM public.trabajos_rapidos WHERE id = pg_temp.id(3708)) = 'rechazado');
 END $$;
 
+-- ── ruling: un trabajo de AYER confirmado hoy entra a la caja (y al resumen) de HOY ─────────────────────────────
+DO $$
+DECLARE ayer date := pg_temp.hoy_teg() - 1; m record; n int; r jsonb; v record; c record;
+BEGIN
+  PERFORM pg_temp.como(4);
+  PERFORM public.registrar_trabajo_rapido(pg_temp.id(3846), pg_temp.id(3709), 'Revisión eléctrica', 90, 'efectivo', NULL, clock_timestamp() - interval '1 day');
+  PERFORM pg_temp.fin();
+  PERFORM pg_temp.como(1);
+  SELECT * INTO m FROM public.trabajos_rapidos_resumen(ayer, ayer) x WHERE x.mecanico_id = pg_temp.uid(4);
+  PERFORM pg_temp.fin();
+  PERFORM pg_temp.t('ayer, antes de confirmar: M2 con 1 por confirmar de L 90 y 0 trabajos',
+    m.por_confirmar = 1 AND m.por_confirmar_total = 90 AND m.trabajos = 0);
+  PERFORM pg_temp.como(2);
+  r := public.confirmar_trabajo_rapido(pg_temp.id(3745), pg_temp.id(3709));
+  PERFORM pg_temp.fin();
+  SELECT * INTO v FROM public.ventas WHERE id = (r->>'venta_id')::uuid;
+  SELECT * INTO c FROM public.caja_movimientos WHERE venta_id = v.id AND tipo = 'ingreso';
+  PERFORM pg_temp.t('la venta y su ingreso de L 90 quedan HOY (Tegucigalpa), el trabajo sigue fechado ayer',
+    (v.occurred_at AT TIME ZONE 'America/Tegucigalpa')::date = pg_temp.hoy_teg() AND (c.occurred_at AT TIME ZONE 'America/Tegucigalpa')::date = pg_temp.hoy_teg()
+    AND c.monto = 90 AND (SELECT (occurred_at AT TIME ZONE 'America/Tegucigalpa')::date FROM public.trabajos_rapidos WHERE id = pg_temp.id(3709)) = ayer);
+  PERFORM pg_temp.como(1);
+  SELECT count(*) INTO n FROM public.trabajos_rapidos_resumen(ayer, ayer) x WHERE x.mecanico_id = pg_temp.uid(4);
+  PERFORM pg_temp.fin();
+  PERFORM pg_temp.t('ayer, después de confirmar: M2 ya no aparece', n = 0);
+END $$;
+
 -- ── resumen del día por mecánico ─────────────────────────────────────────────────────────────────────
 DO $$
 DECLARE m1 record; m2 record; n int; nc int; c text; a uuid; v uuid; r1 record;
@@ -292,8 +318,8 @@ BEGIN
   PERFORM pg_temp.fin();
   PERFORM pg_temp.t('resumen M1: trabajos 3, total 700, por_confirmar 1, por_confirmar_total 100 (' || concat_ws('/', m1.trabajos, m1.total, m1.por_confirmar, m1.por_confirmar_total, m1.mecanico) || ')',
     m1.trabajos = 3 AND m1.total = 700 AND m1.por_confirmar = 1 AND m1.por_confirmar_total = 100 AND m1.mecanico = 'Usuario 3');
-  PERFORM pg_temp.t('resumen M2: 0 trabajos y 1 por confirmar de L 120 (' || concat_ws('/', m2.trabajos, m2.total, m2.por_confirmar, m2.por_confirmar_total, m2.mecanico) || ')',
-    m2.trabajos = 0 AND m2.total = 0 AND m2.por_confirmar = 1 AND m2.por_confirmar_total = 120 AND m2.mecanico = 'Usuario 4');
+  PERFORM pg_temp.t('resumen M2: 1 trabajo de L 90 (el de ayer, confirmado hoy) y 1 por confirmar de L 120 (' || concat_ws('/', m2.trabajos, m2.total, m2.por_confirmar, m2.por_confirmar_total, m2.mecanico) || ')',
+    m2.trabajos = 1 AND m2.total = 90 AND m2.por_confirmar = 1 AND m2.por_confirmar_total = 120 AND m2.mecanico = 'Usuario 4');
   PERFORM pg_temp.t('resumen: el admin y el cajero no salen como mecánicos', n = 0);
   PERFORM pg_temp.como(2);
   SELECT count(*) INTO nc FROM public.trabajos_rapidos_resumen(pg_temp.hoy_teg(), pg_temp.hoy_teg());
@@ -303,6 +329,14 @@ BEGIN
   SELECT count(*) INTO n FROM public.trabajos_rapidos_resumen(pg_temp.hoy_teg() - 60, pg_temp.hoy_teg() - 31) x WHERE x.mecanico_id = pg_temp.uid(3);
   PERFORM pg_temp.fin();
   PERFORM pg_temp.t('otro rango (hace 1–2 meses): M1 no aparece', n = 0);
+  -- devolución de la mano de obra de L 150 del TPV (la venta sigue viva; no es destructiva: el admin no necesita PIN) → baja del total
+  PERFORM pg_temp.como(1);
+  PERFORM public.registrar_devolucion(pg_temp.id(3847), pg_temp.id(3760), jsonb_build_array(jsonb_build_object('venta_item_id', pg_temp.id(3762), 'cantidad', 1)),
+    'El cliente no quedó conforme', true, NULL, 'dev-1');
+  SELECT * INTO r1 FROM public.trabajos_rapidos_resumen(pg_temp.hoy_teg(), pg_temp.hoy_teg()) x WHERE x.mecanico_id = pg_temp.uid(3);
+  PERFORM pg_temp.fin();
+  PERFORM pg_temp.t('devolución de la mano de obra (150): M1 queda en 2 trabajos y L 550 (' || concat_ws('/', r1.trabajos, r1.total) || ')',
+    r1.trabajos = 2 AND r1.total = 550 AND r1.por_confirmar = 1 AND NOT (SELECT anulada FROM public.ventas WHERE id = pg_temp.id(3760)));
   -- reversar la venta del trabajo de L 250 (destructiva: PIN también para el admin) → baja del total
   SELECT venta_id INTO v FROM public.trabajos_rapidos WHERE id = pg_temp.id(3701);
   a := pg_temp.aut_tr('reversar_venta', 'ventas', v);
@@ -310,7 +344,7 @@ BEGIN
   PERFORM public.reversar_venta(pg_temp.id(3781), v, 'Se cobró dos veces', a, 'dev-1');
   SELECT * INTO r1 FROM public.trabajos_rapidos_resumen(pg_temp.hoy_teg(), pg_temp.hoy_teg()) x WHERE x.mecanico_id = pg_temp.uid(3);
   PERFORM pg_temp.fin();
-  PERFORM pg_temp.t('reversar_venta de una: M1 queda en 2 trabajos y L 450', r1.trabajos = 2 AND r1.total = 450 AND r1.por_confirmar = 1);
+  PERFORM pg_temp.t('reversar_venta de una: M1 queda en 1 trabajo y L 300', r1.trabajos = 1 AND r1.total = 300 AND r1.por_confirmar = 1);
   PERFORM pg_temp.t('…y su caja queda compensada (neto 0)', pg_temp.caja_venta(v) = 0);
   PERFORM pg_temp.t('el trabajo sigue confirmado con su venta (anulada)', (SELECT estado = 'confirmado' AND venta_id = v FROM public.trabajos_rapidos WHERE id = pg_temp.id(3701))
     AND (SELECT anulada FROM public.ventas WHERE id = v));

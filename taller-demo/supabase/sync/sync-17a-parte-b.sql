@@ -309,6 +309,9 @@ GRANT EXECUTE ON FUNCTION public.registrar_trabajo_rapido(uuid,uuid,text,numeric
 --  · reintento del MISMO p_op: sync_op_iniciar devuelve el resultado guardado («repetida»); registrar_venta_v2 no se vuelve a llamar.
 --  · OTRO p_op sobre el mismo trabajo (otro teléfono, doble clic): el FOR UPDATE de la fila serializa; el segundo ve «confirmado» → 22000.
 --  · la venta usa un op DERIVADO (md5(p_op || ':venta')): si algo falla después, todo se deshace junto (una sola transacción).
+--  · ruling 3.17.0 («Al tocar "Recibí el dinero" entra a la caja»): la venta y su ingreso llevan la fecha de la CONFIRMACIÓN
+--    (p_occurred_at NULL → clock_timestamp() en registrar_venta_v2), no la del trabajo: el dinero entra cuando el dueño lo recibe y el
+--    mecánico no puede fechar dinero en un día de caja ya cerrado. trabajos_rapidos.occurred_at sigue siendo la fecha del trabajo.
 CREATE OR REPLACE FUNCTION public.confirmar_trabajo_rapido(p_op uuid, p_id uuid, p_device text DEFAULT NULL)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
 AS $function$
@@ -328,7 +331,7 @@ BEGIN
   END IF;
   v_venta := public.registrar_venta_v2(md5(p_op::text || ':venta')::uuid, NULL, 'Trabajo rápido' || COALESCE(' · ' || t.placa, ''), t.metodo_pago, NULL,
     jsonb_build_array(jsonb_build_object('item_id', gen_random_uuid(), 'inventario_id', NULL, 'nombre', t.descripcion, 'cantidad', 1, 'precio', t.precio)),
-    t.occurred_at, false, p_device, gen_random_uuid(), t.mecanico_id);
+    NULL, false, p_device, gen_random_uuid(), t.mecanico_id);
   v_venta_id := (v_venta->>'venta_id')::uuid;
   -- defensa: el op derivado no puede venir «repetido» (sería otra venta ya existente, no la de este trabajo)
   IF COALESCE((v_venta->>'repetida')::boolean, false) OR v_venta_id IS NULL THEN
@@ -372,7 +375,8 @@ GRANT EXECUTE ON FUNCTION public.rechazar_trabajo_rapido(uuid,uuid,text,text) TO
 
 -- Resumen por mecánico de un rango de días del negocio (America/Tegucigalpa, mismo criterio que finanzas_resumen: los límites de cada día
 -- se convierten a instantes y se compara COALESCE(occurred_at, creado_en)).
---  · trabajos / total: renglones SIN inventario (mano de obra, servicio, trabajo rápido) de ventas NO anuladas cuyo mecanico_id es una
+--  · trabajos / total: renglones SIN inventario (mano de obra, servicio, trabajo rápido) de ventas NO anuladas, menos lo devuelto de cada
+--    renglón (una devolución deja la venta viva; el renglón devuelto entero no es trabajo), cuyo mecanico_id es una
 --    cuenta de rol mecánico (también eliminada). Cuenta igual el trabajo rápido confirmado y el «Cobrar servicio» del TPV con mecánico;
 --    una venta que el cajero hace sin elegir mecánico queda a su nombre (registrar_venta_v2) y no es de ningún mecánico.
 --  · por_confirmar / por_confirmar_total: trabajos rápidos aún por confirmar, ocurridos en el rango.
@@ -396,10 +400,17 @@ BEGIN
   f_r := (v_hasta + 1)::timestamp AT TIME ZONE z;
   RETURN QUERY
   WITH hechos AS (
-    SELECT v.mecanico_id AS mid, NULL::text AS nombre_guardado, 1 AS n, vi.cantidad * vi.precio AS monto, 0 AS np, 0::numeric AS mp
+    -- lo devuelto de cada renglón (registrar_devolucion: reversos tipo 'devolucion', detalle.items, como finanzas_resumen) se descuenta
+    -- del renglón; un renglón devuelto entero no cuenta como trabajo
+    SELECT v.mecanico_id AS mid, NULL::text AS nombre_guardado, CASE WHEN vi.cantidad - d.qty > 0 THEN 1 ELSE 0 END AS n,
+           round(GREATEST(vi.cantidad - d.qty, 0) * vi.precio, 2) AS monto, 0 AS np, 0::numeric AS mp
       FROM public.ventas v
       JOIN public.venta_items vi ON vi.venta_id = v.id AND vi.inventario_id IS NULL
       JOIN public.perfiles pm ON pm.id = v.mecanico_id AND pm.rol = 'mecanico'
+      CROSS JOIN LATERAL (
+        SELECT COALESCE(sum(z.cantidad), 0) AS qty
+          FROM public.reversos r2, jsonb_to_recordset(r2.detalle->'items') AS z(venta_item_id uuid, cantidad numeric)
+         WHERE r2.entidad = 'ventas' AND r2.registro_id = v.id AND r2.tipo = 'devolucion' AND z.venta_item_id = vi.id) d
      WHERE NOT v.anulada AND COALESCE(v.occurred_at, v.creado_en) >= i_r AND COALESCE(v.occurred_at, v.creado_en) < f_r
     UNION ALL
     SELECT tr.mecanico_id, tr.mecanico_nombre, 0, 0::numeric, 1, tr.precio
