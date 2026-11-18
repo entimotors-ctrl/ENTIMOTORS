@@ -719,9 +719,9 @@ fase15g() {
   "$AQUI/entorno-local.sh" borra t_15g_a >/dev/null; "$AQUI/entorno-local.sh" borra t_15g_ref >/dev/null
 }
 
-# 3.17.0 · Parte B · sync-17a (entrada de mercancía; las tareas siguientes añaden secciones al mismo archivo).
+# 3.17.0 · Parte B · sync-17a (entrada de mercancía, reabrir orden cobrada; las tareas siguientes añaden secciones al mismo archivo).
 fase17a() {
-  echo "== 3.17.0 · Parte B · entrada de mercancía sin PIN (sync-17a) =="
+  echo "== 3.17.0 · Parte B · entrada de mercancía sin PIN y reabrir orden cobrada (sync-17a) =="
   local CADENA="1-esquema 2-seguridad 3-rpc 3b-importacion 3p-pin 5-cotizacion-items 6-mecanicos-ordenes 7a-inventario 9-fotos 10-importacion sec-1c-clave-intentos 15a-cotizacion-inventario 15b-presupuestos-stock 15c-mensajes-realtime 15d-owner-pin-usuarios 15e-finanzas 15f-legado-313 15g-rendimiento-rls"
   local s r d f arch
   q() { "${PSQL[@]}" -U supabase_admin -d "$1" -At -c "$2"; }
@@ -732,7 +732,7 @@ fase17a() {
   done
   s=$(correr t_17a_a "$SQLDIR/sync-17a-parte-b.sql") && ok "sync-17a aplica sobre la cadena + 15g" || { mal "sync-17a falló: $(tail -6 <<<"$s")"; return; }
   s=$(correr t_17a_a "$SQLDIR/sync-17a-parte-b.sql") && ok "sync-17a re-aplica (forward x2, idempotente)" || mal "sync-17a no es idempotente: $(tail -4 <<<"$s")"
-  pruebas t_17a_a "$AQUI/sql/17a-entrada.test.sql"
+  pruebas t_17a_a "$AQUI/sql/17a-entrada.test.sql" "$AQUI/sql/17a-reabrir.test.sql"
   s=$(correr t_17a_a "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "SYNC-17A ROLLBACK STOP" <<<"$s" && ok "rollback se NIEGA con entradas en el ledger" || mal "rollback no se negó con entradas: $(tail -3 <<<"$s")"
   "$AQUI/entorno-local.sh" borra t_17a_a >/dev/null
   "$AQUI/entorno-local.sh" copia t_17a_b >/dev/null
@@ -740,7 +740,19 @@ fase17a() {
   for f in $CADENA 17a-parte-b; do arch="$SQLDIR/sync-$f.sql"; [[ "$f" == sec-* ]] && arch="$SQLDIR/$f.sql"; correr t_17a_b "$arch" >/dev/null || { mal "no se pudo aplicar $f en B"; return; }; done
   s=$(correr t_17a_b "$SQLDIR/sync-17a-rollback.sql") && ok "rollback sobre base recién migrada (sin entradas)" || mal "rollback falló: $(tail -3 <<<"$s")"
   comparar t_17a_ref t_17a_b "rollback limpio = esquema IDÉNTICO a la cadena + 15g" "el rollback de 17a no restauró el estado anterior"
+  local h_ref h_b
+  h_ref=$(q t_17a_ref "SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.sync_accion_destructiva(text)'::regprocedure")
+  h_b=$(q t_17a_b "SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.sync_accion_destructiva(text)'::regprocedure")
+  [ -n "$h_ref" ] && [ "$h_ref" = "$h_b" ] && ok "rollback: sync_accion_destructiva vuelve a la de 15e (md5 $h_b)" || mal "rollback: sync_accion_destructiva md5 $h_b ≠ 15e $h_ref"
   s=$(correr t_17a_b "$SQLDIR/sync-17a-parte-b.sql") && ok "forward otra vez tras el rollback" || mal "no re-aplica tras rollback: $(tail -3 <<<"$s")"
+  # las pruebas de finanzas de 15e (dinero no duplicado, invariantes, concurrencia) siguen pasando sobre la cadena + 17a
+  pruebas t_17a_b "$AQUI/sql/15e-finanzas.test.sql"
+  concurrencia15e t_17a_b
+  # con una orden reabierta el rollback se niega, también forzado (no hay vuelta segura a 15e: ver el encabezado del rollback)
+  q t_17a_b "UPDATE public.ordenes SET reaperturas = 1 WHERE id = '00000000-0000-4000-9000-000000098001'" >/dev/null
+  s=$(correr t_17a_b "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "SYNC-17A ROLLBACK STOP: hay 1 orden(es) reabierta" <<<"$s" && ok "rollback se NIEGA con una orden reabierta" || mal "rollback no se negó con una orden reabierta: $(tail -3 <<<"$s")"
+  s=$(PGOPTIONS="-c sync.forzar_rollback=si" correr t_17a_b "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "SYNC-17A ROLLBACK STOP" <<<"$s" && ok "…y también forzado (sync.forzar_rollback=si)" || mal "el rollback forzado no se negó con una orden reabierta: $(tail -3 <<<"$s")"
+  [ "$(q t_17a_b "SELECT count(*) FROM pg_indexes WHERE indexname = 'caja_un_ingreso_por_orden_cobro'")" = "1" ] && ok "…sin tocar nada (la garantía de 17a sigue)" || mal "el rollback rechazado dejó cambios"
   "$AQUI/entorno-local.sh" borra t_17a_b >/dev/null; "$AQUI/entorno-local.sh" borra t_17a_ref >/dev/null
 }
 

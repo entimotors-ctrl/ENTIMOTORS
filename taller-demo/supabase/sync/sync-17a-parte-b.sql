@@ -1,6 +1,6 @@
 -- ENTIMOTORS OS 3.17.0 · PARTE B · NO EJECUTADO EN PRODUCCIÓN
 -- NO EJECUTAR EN PRODUCCIÓN SIN AUTORIZACIÓN EXPLÍCITA. Requiere la cadena SYNC 1..10 + SEC-1C + 15a..15g. Idempotente.
--- Secciones: ENTRADA DE MERCANCÍA (esta) y las que añadan las tareas siguientes de la parte B.
+-- Secciones: ENTRADA DE MERCANCÍA, REABRIR ORDEN COBRADA y las que añadan las tareas siguientes de la parte B.
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
 SET LOCAL lock_timeout = '5s';
@@ -52,11 +52,128 @@ $function$;
 REVOKE EXECUTE ON FUNCTION public.registrar_entrada_stock(uuid,uuid,numeric,numeric,text,timestamptz,text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.registrar_entrada_stock(uuid,uuid,numeric,numeric,text,timestamptz,text) TO authenticated, service_role;
 
+-- ═══ REABRIR ORDEN COBRADA ═══
+-- Reabrir deshace el COBRO (no el trabajo): el ingreso de caja se compensa con un egreso (reverso_de), el crédito de la orden se anula con
+-- sus abonos compensados, y la orden vuelve a «entregada sin cobrar» con sus renglones y su stock intactos para corregirla y cobrarla otra
+-- vez con finalizar_orden. DESTRUCTIVA: PIN del propietario para todos, también el admin (sync_accion_destructiva). El dinero solo se
+-- mueve por reverso: el ingreso original queda en caja, compensado.
+-- Por eso «un ingreso por orden» (15e) pasa a «un ingreso por COBRO de la orden»: cada ingreso lleva orden_cobro = reaperturas + 1 de su
+-- orden, que pone un trigger (finalizar_orden y sync_caja no cambian de firma). Sigue imposible cobrar dos veces el MISMO cobro.
+ALTER TABLE public.ordenes ADD COLUMN IF NOT EXISTS reaperturas integer NOT NULL DEFAULT 0;
+ALTER TABLE public.caja_movimientos ADD COLUMN IF NOT EXISTS orden_cobro smallint NOT NULL DEFAULT 1;
+
+CREATE OR REPLACE FUNCTION public.caja_orden_cobro_asignar()
+ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
+AS $function$
+BEGIN
+  -- solo el ingreso de una orden (no sus compensaciones): el número lo decide la base, nunca quien inserta. La orden ya está bloqueada
+  -- (FOR UPDATE) por finalizar_orden / reabrir_orden, así que reaperturas no cambia mientras se lee.
+  IF NEW.tipo = 'ingreso' AND NEW.orden_id IS NOT NULL AND NEW.reverso_de IS NULL THEN
+    NEW.orden_cobro := COALESCE((SELECT o.reaperturas + 1 FROM public.ordenes o WHERE o.id = NEW.orden_id), 1);
+  END IF;
+  RETURN NEW;
+END
+$function$;
+REVOKE EXECUTE ON FUNCTION public.caja_orden_cobro_asignar() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.caja_orden_cobro_asignar() TO service_role;
+DROP TRIGGER IF EXISTS caja_orden_cobro_asignar ON public.caja_movimientos;
+CREATE TRIGGER caja_orden_cobro_asignar BEFORE INSERT ON public.caja_movimientos FOR EACH ROW EXECUTE FUNCTION public.caja_orden_cobro_asignar();
+
+-- la garantía nueva se crea ANTES de quitar la de 15e (misma transacción: nunca hay un instante sin garantía). Los ingresos ya existentes
+-- tienen orden_cobro = 1 (DEFAULT) y la de 15e garantizaba uno por orden, así que la nueva no puede fallar al crearse.
+CREATE UNIQUE INDEX IF NOT EXISTS caja_un_ingreso_por_orden_cobro ON public.caja_movimientos (orden_id, orden_cobro)
+  WHERE orden_id IS NOT NULL AND reverso_de IS NULL AND tipo = 'ingreso';
+DROP INDEX IF EXISTS public.caja_un_ingreso_por_orden;
+
+-- reversos (SYNC-1): «un reverso total por registro» seguía valiendo para las órdenes (anular/eliminar una sola vez). Una REAPERTURA es
+-- repetible (como una devolución parcial): reabrir → cobrar → reabrir → … → anular deja varios reversos tipo 'orden' de la misma orden, uno
+-- por reapertura (detalle.modo = 'reabrir') y como mucho UNO de anulación. El índice conserva su nombre y su garantía para todo lo demás;
+-- la nueva condición es más débil que la original, así que los datos existentes la cumplen.
+DO $rev$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'reversos_unico_total_uidx' AND indexdef LIKE '%reabrir%') THEN
+    DROP INDEX IF EXISTS public.reversos_unico_total_uidx;
+    CREATE UNIQUE INDEX reversos_unico_total_uidx ON public.reversos (entidad, registro_id, tipo)
+      WHERE tipo IN ('venta','abono','credito','caja') OR (tipo = 'orden' AND (detalle->>'modo') IS DISTINCT FROM 'reabrir');
+  END IF;
+END
+$rev$;
+
+-- matriz de destructivas = la de 15e + reabrir_orden
+CREATE OR REPLACE FUNCTION public.sync_accion_destructiva(p_accion text)
+ RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO 'public'
+AS $function$
+  SELECT p_accion = ANY (ARRAY['reversar_venta', 'reversar_credito', 'reversar_abono', 'reversar_caja', 'anular_orden', 'eliminar_usuario', 'restaurar_respaldo',
+                               'reabrir_orden'])
+$function$;
+REVOKE EXECUTE ON FUNCTION public.sync_accion_destructiva(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sync_accion_destructiva(text) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.reabrir_orden(p_op uuid, p_orden_id uuid, p_motivo text, p_autorizacion uuid DEFAULT NULL, p_device text DEFAULT NULL)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
+AS $function$
+DECLARE v_prev jsonb; v_hash text; o record; a record; v_rev uuid; v_cred record; v_comp numeric := 0; v_n integer; v_res jsonb;
+BEGIN
+  IF NOT public.puede_cobrar() THEN RAISE EXCEPTION 'Este usuario no tiene permiso para reabrir órdenes' USING ERRCODE = '42501'; END IF;
+  IF COALESCE(length(btrim(p_motivo)), 0) < 3 THEN RAISE EXCEPTION 'El motivo es obligatorio' USING ERRCODE = '22023'; END IF;
+  v_hash := md5(jsonb_build_array(p_orden_id, p_motivo)::text);
+  v_prev := public.sync_op_iniciar(p_op, 'reabrir_orden', v_hash);
+  IF v_prev IS NOT NULL THEN RETURN v_prev || jsonb_build_object('repetida', true); END IF;
+
+  SELECT * INTO o FROM public.ordenes WHERE id = p_orden_id FOR UPDATE;
+  IF NOT FOUND OR o.deleted_at IS NOT NULL THEN RAISE EXCEPTION 'La orden no existe' USING ERRCODE = '23503'; END IF;
+  IF o.anulada THEN RAISE EXCEPTION 'La orden está anulada: no se reabre' USING ERRCODE = '22000'; END IF;
+  IF NOT o.finalizada THEN RAISE EXCEPTION 'La orden no está cobrada' USING ERRCODE = '22000'; END IF;
+  -- solo se reabre un cobro que la nube VE (caja o crédito de la orden, vivo o ya revertido; como finanzas_invariantes «orden finalizada
+  -- con dinero»). Una orden cobrada con total y sin ningún rastro (p. ej. cobrada en un equipo 3.13 e importada sin su caja) no se reabre:
+  -- no habría qué compensar y el cobro nuevo duplicaría ese dinero.
+  IF (SELECT COALESCE(sum(oi.cantidad * oi.precio), 0) FROM public.orden_items oi WHERE oi.orden_id = p_orden_id) > 0
+     AND NOT EXISTS (SELECT 1 FROM public.caja_movimientos x WHERE x.orden_id = p_orden_id AND x.tipo = 'ingreso')
+     AND NOT EXISTS (SELECT 1 FROM public.creditos k WHERE k.orden_id = p_orden_id) THEN
+    RAISE EXCEPTION 'No se encuentra el cobro de esta orden en caja ni en créditos: reabrirla duplicaría el dinero' USING ERRCODE = '22000';
+  END IF;
+
+  SELECT * INTO a FROM jsonb_to_record(public.sync_autorizar(p_autorizacion, 'reabrir_orden', 'ordenes', p_orden_id, p_op, NULL, p_device)) AS x(o_autorizado uuid, o_admin boolean);
+  v_rev := public.sync_registrar_reverso('orden', 'ordenes', p_orden_id, p_motivo, p_op, p_device, a.o_autorizado, a.o_admin, p_autorizacion, jsonb_build_object('modo', 'reabrir'));
+  -- contado: compensa el ingreso VIVO de la orden. sync_compensar_caja salta lo ya compensado (reaperturas anteriores), así que cada
+  -- ingreso recibe exactamente una compensación aunque la orden se reabra varias veces o se anule después.
+  v_comp := public.sync_compensar_caja('orden_id', p_orden_id, 'Reverso de orden', clock_timestamp(), 'Reapertura de orden #' || substr(p_orden_id::text, 1, 8));
+  -- crédito: se anula con sus abonos compensados (el stock no vuelve: la orden sigue usando los repuestos)
+  FOR v_cred IN SELECT id FROM public.creditos WHERE orden_id = p_orden_id AND NOT anulado ORDER BY id LOOP
+    v_comp := v_comp + public.sync_reversar_credito_i(v_cred.id, v_rev, p_motivo, false);
+  END LOOP;
+
+  -- vuelve a «entregada sin cobrar»: renglones, presupuesto y lo aplicado de stock no cambian. Se limpia todo lo que describía el cobro.
+  UPDATE public.ordenes SET finalizada = false, finalizado_en = NULL, tipo_cobro = NULL, credito_id = NULL, margen = NULL,
+         metodo_pago = NULL, abono_inicial = NULL, abono_metodo = NULL, reaperturas = reaperturas + 1, last_op_id = p_op
+   WHERE id = p_orden_id
+   RETURNING reaperturas INTO v_n;
+  PERFORM public.sync_auditar('reabrir-orden', 'ordenes', p_orden_id::text, p_motivo || ' · compensado ' || v_comp || ' · reapertura ' || v_n,
+                              p_op, p_device, a.o_autorizado);
+  v_res := jsonb_build_object('orden_id', p_orden_id, 'reverso_id', v_rev, 'compensado', v_comp, 'reaperturas', v_n, 'repetida', false);
+  RETURN public.sync_op_guardar(p_op, 'reabrir_orden', v_hash, p_device, v_res);
+END
+$function$;
+REVOKE EXECUTE ON FUNCTION public.reabrir_orden(uuid,uuid,text,uuid,text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.reabrir_orden(uuid,uuid,text,uuid,text) TO authenticated, service_role;
+
 INSERT INTO public.sync_fases (fase) VALUES ('17a') ON CONFLICT (fase) DO NOTHING;
 DO $post$
 BEGIN
   IF has_function_privilege('anon', 'public.registrar_entrada_stock(uuid,uuid,numeric,numeric,text,timestamptz,text)', 'EXECUTE') THEN RAISE EXCEPTION 'SYNC-17A STOP: anon ejecuta registrar_entrada_stock'; END IF;
-  RAISE NOTICE 'SYNC-17A: entrada de mercancía lista.';
+  IF has_function_privilege('anon', 'public.reabrir_orden(uuid,uuid,text,uuid,text)', 'EXECUTE') THEN RAISE EXCEPTION 'SYNC-17A STOP: anon ejecuta reabrir_orden'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'caja_un_ingreso_por_orden_cobro')
+     OR EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'caja_un_ingreso_por_orden') THEN
+    RAISE EXCEPTION 'SYNC-17A STOP: la garantía de un ingreso por cobro de orden no quedó en su sitio';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'caja_orden_cobro_asignar' AND tgrelid = 'public.caja_movimientos'::regclass AND NOT tgisinternal) THEN
+    RAISE EXCEPTION 'SYNC-17A STOP: falta el trigger caja_orden_cobro_asignar';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'reversos_unico_total_uidx' AND indexdef LIKE '%reabrir%') THEN
+    RAISE EXCEPTION 'SYNC-17A STOP: reversos_unico_total_uidx no admite reaperturas repetidas';
+  END IF;
+  IF NOT public.sync_accion_destructiva('reabrir_orden') THEN RAISE EXCEPTION 'SYNC-17A STOP: reabrir_orden no es destructiva'; END IF;
+  RAISE NOTICE 'SYNC-17A: entrada de mercancía y reabrir orden cobrada listas.';
 END
 $post$;
 COMMIT;
