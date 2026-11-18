@@ -55,7 +55,7 @@ test("admin en una acción DESTRUCTIVA: se le pide el PIN del propietario (con l
   let info = null;
   const f = fetchFalso([{ status: 201, cuerpo: { autorizacion_id: "aut-admin" } }]);
   const pin = PinUI.crear(base({ fetch: f, pedirPin: async (i) => { info = i; return "739205"; } }));
-  for (const accion of ["reversar_venta", "reversar_caja", "anular_orden", "eliminar_usuario", "restaurar_respaldo"]) {
+  for (const accion of ["reversar_venta", "reversar_caja", "anular_orden", "reabrir_orden", "eliminar_usuario", "restaurar_respaldo"]) {
     const r = await pin.pedirAutorizacion({ rol: "admin", accion, registroId: "11111111-1111-1111-1111-111111111111" });
     assert.equal(r.ok, true, accion); assert.equal(r.autorizacion_id, "aut-admin"); assert.equal(info.destructiva, true); assert.ok(info.descripcion.length > 5);
   }
@@ -199,8 +199,10 @@ test("mensajeParaCodigo es pura y cubre el catálogo completo de códigos del ba
 
 test("ACCIONES_CON_PIN coincide exactamente con el catálogo del backend (api-server/src/lib/pin.ts)", () => {
   assert.deepEqual(Object.keys(PinUI.ACCIONES_CON_PIN).sort(), [
-    "ajustar_stock", "anular_orden", "eliminar_usuario", "registrar_devolucion", "restaurar_respaldo", "reversar_abono", "reversar_caja", "reversar_credito", "reversar_venta",
+    "ajustar_stock", "anular_orden", "eliminar_usuario", "reabrir_orden", "registrar_devolucion", "restaurar_respaldo", "reversar_abono", "reversar_caja", "reversar_credito", "reversar_venta",
   ]);
+  assert.equal(PinUI.ACCIONES_CON_PIN.reabrir_orden, "ordenes");   // 3.17.0: corregir una orden cobrada
+  assert.equal(PinUI.esDestructiva("reabrir_orden"), true);
   assert.equal(PinUI.ACCIONES_CON_PIN.eliminar_usuario, "perfiles");
   assert.equal(PinUI.ACCIONES_CON_PIN.reversar_venta, "ventas");
   assert.equal(PinUI.ACCIONES_CON_PIN.ajustar_stock, "inventario");

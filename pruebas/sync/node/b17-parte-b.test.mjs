@@ -43,3 +43,32 @@ describe("3.17 PARTE B · entrada de mercancía", () => {
     assert.throws(() => P.verificarSinPin("ajustar_stock", {}), /PIN/);   // el ajuste de stock sigue pidiendo PIN
   });
 });
+
+describe("3.17 PARTE B · corregir una orden cobrada (reabrir_orden)", () => {
+  const ORD = "00000000-0000-4000-9000-00000000cccc";
+  test("reabrirOrden arma los parámetros de reabrir_orden (registro = la orden, sin monto; el PIN lo pone quien ejecuta)", () => {
+    const a = K.reabrirOrden({ ordenUid: ORD, motivo: "  Se cobró de más ", deviceId: "dev-1" });
+    assert.equal(a.rpc, "reabrir_orden");
+    assert.equal(a.registro, ORD);
+    assert.equal(a.monto, null);
+    assert.deepEqual(JSON.parse(JSON.stringify(a.params)), { p_orden_id: ORD, p_motivo: "Se cobró de más", p_device: "dev-1" });
+    assert.equal(K.reabrirOrden({ ordenUid: ORD, motivo: "abc" }).params.p_device, null);
+    assert.ok(!("p_autorizacion" in a.params), "la autorización no la arma el constructor");
+  });
+  test("reabrirOrden exige la orden en la nube y un motivo de 3 o más caracteres", () => {
+    falla(() => K.reabrirOrden({ motivo: "Se cobró de más" }), /identidad en la nube/);
+    for (const motivo of ["", "  ", "ab", " a ", null, undefined]) falla(() => K.reabrirOrden({ ordenUid: ORD, motivo }), /motivo/i);
+  });
+  test("reabrir_orden exige PIN: el motor NO la deja entrar a la cola (ni sin red)", () => {
+    const P = ctx.SyncEngine.puras;
+    assert.ok(P.ACCIONES_CON_PIN.includes("reabrir_orden"));
+    assert.throws(() => P.verificarSinPin("reabrir_orden", { p_orden_id: ORD, p_motivo: "motivo" }), /PIN/);
+  });
+  test("tras reabrir, cobrar de nuevo al crédito usa un crédito NUEVO (nunca el id del crédito anulado)", () => {
+    const base = { ordenUid: ORD, tipoCobro: "credito", ocurrioEn: "2026-11-17T10:00:00Z" };
+    const a = K.finalizarOrden(base), b = K.finalizarOrden(base);
+    assert.match(a.params.p_credito_id, /^[0-9a-f-]{36}$/);
+    assert.notEqual(a.params.p_credito_id, b.params.p_credito_id);
+    assert.equal(K.finalizarOrden({ ...base, tipoCobro: "contado" }).params.p_credito_id, null);
+  });
+});

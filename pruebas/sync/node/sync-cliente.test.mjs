@@ -192,9 +192,9 @@ test("compararTiempo: microsegundos, ceros finales, husos y formatos sin fracci�
   assert.equal(P.compararCursor({ t: "2026-09-21T10:00:00+00:00", id: "b" }, { t: "2026-09-21T10:00:00.000000+00:00", id: "a" }), 1, "a igual tiempo desempata el id");
 });
 
-test("verificarSinPin: las siete acciones con PIN y cualquier dato de autorización, a cualquier profundidad, se rechazan", () => {
+test("verificarSinPin: las ocho acciones con PIN y cualquier dato de autorización, a cualquier profundidad, se rechazan", () => {
   for (const a of P.ACCIONES_CON_PIN) assert.throws(() => P.verificarSinPin(a, {}), /PIN/);
-  assert.equal(P.ACCIONES_CON_PIN.length, 7);
+  assert.equal(P.ACCIONES_CON_PIN.length, 8);   // 3.17.0: + reabrir_orden
   for (const k of ["pin", "PIN", "pin_nuevo", "pin_actual", "clave_cuenta", "autorizacion_id", "p_autorizacion_id", "admin_pin"]) {
     assert.throws(() => P.verificarSinPin("registrar_credito", { [k]: "x" }), /autorización/, k);
     assert.throws(() => P.verificarSinPin("registrar_credito", { a: { b: { c: { [k]: "x" } } } }), /autorización/, `profundo ${k}`);

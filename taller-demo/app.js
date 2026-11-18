@@ -3410,6 +3410,38 @@ async function anularOrdenNube(id) {
   renderDashboard();
 }
 
+/* 3.17.0 · «✏️ Corregir orden cobrada»: reabrir_orden (sync-17a) deshace el cobro —la caja lo compensa y el crédito de la orden se anula
+   con sus abonos— y la deja ENTREGADA SIN COBRAR: los renglones se corrigen y «Finalizar trabajo» la cobra otra vez (cobro nuevo,
+   numerado por la nube). Destructiva: PIN del propietario también para el admin; solo en línea, jamás a la cola. El stock no se toca. */
+function puedeCorregirOrdenCobrada(o) {
+  return !!o && finanzasNube() && !esMecanicoCuenta() && (currentUser?.rol === "admin" || currentUser?.rol === "cajero")
+    && !!o.finalizada && !o.anulada && !!o.uid;
+}
+async function reabrirOrdenNube(id) {
+  const o = await DB.get("ordenes", id);
+  if (!puedeCorregirOrdenCobrada(o)) return false;
+  if (!isOnline()) { toast("Corregir una orden cobrada necesita conexión: el PIN del propietario se valida en línea. No se cambió nada.", "off"); return false; }
+  const total = (o.items || []).reduce((s, it) => s + it.cantidad * it.precio, 0);
+  const credito = (await DB.getAll("creditos")).find((c) => c.ordenId === o.id && !c.anulado);
+  const aviso = credito
+    ? `Se deshace el cobro de ${money(total)} (la caja compensa lo abonado) y el crédito de ${money(credito.total)} se anula. Corriges los renglones y la vuelves a cobrar. Necesita el PIN del propietario.`
+    : `Se deshace el cobro de ${money(total)} (la caja lo compensa). Corriges los renglones y la vuelves a cobrar. Necesita el PIN del propietario.`;
+  if (!(await showConfirm(aviso, { titulo: "Corregir orden cobrada #" + id, textoOk: "Sí, corregir" }))) return false;
+  const motivo = await pedirMotivo("Corregir orden cobrada #" + id);
+  if (!motivo) return false;
+  const ok = await accionAutorizada((d) => syncFin.construir.reabrirOrden(d), { ordenUid: o.uid, motivo },
+    ["ordenes", "caja_movimientos", "creditos"], "Orden reabierta: corrígela y vuelve a cobrarla");
+  if (!ok) return false;
+  // lo que describía el cobro viejo es solo local (la nube ya lo limpió): sin esto, cobrar de contado dejaría la orden apuntando al
+  // crédito anulado
+  await updateOrder(id, (x) => { delete x.creditoId; delete x.margen; });
+  renderOrdersList();
+  renderDashboard();
+  if (currentOrderId === id) await openOrder(id);
+  return true;
+}
+alHacerClicUnaVez(document.getElementById("btnCorregirOrden"), async () => { await reabrirOrdenNube(currentOrderId); });
+
 async function renderOrdersList() {
   const [ordenesTodas, motos, clientes] = await Promise.all([DB.getAll("ordenes"), DB.getAll("motos"), DB.getAll("clientes")]);
   const ordenesAll = ordenesTodas.filter(o => !o.anulada);   // SYNC-7B: anulada = se conserva en la nube, no se lista
@@ -3650,6 +3682,7 @@ function bloquearCamposSiEntregada(o) {
 
 function updateActionBar(o) {
   const isLast = o.estado === STAGES[STAGES.length - 1].key;
+  document.getElementById("btnCorregirOrden").style.display = puedeCorregirOrdenCobrada(o) ? "inline-flex" : "none";
   const btnAvanzar = document.getElementById("btnAvanzar");
   const btnRetroceder = document.getElementById("btnRetroceder");
   const btnFactura = document.getElementById("btnImprimirFactura");
@@ -3907,7 +3940,8 @@ function etiquetaStockRenglon(it) {
 }
 
 /* 3.16 · Los renglones se corrigen en CUALQUIER etapa mientras la orden no esté cobrada (el servidor solo los cierra con
-   finalizada/anulada: editar_item_orden y quitar_item_orden, sync-15b). Ya cobrada se ven en solo lectura: corregirla es anularla. */
+   finalizada/anulada: editar_item_orden y quitar_item_orden, sync-15b). Ya cobrada se ven en solo lectura: para corregirla se reabre
+   (3.17.0 · «Corregir orden cobrada», reabrirOrdenNube) o se anula. */
 function puedeCorregirRenglones(o) {
   return !esMecanicoCuenta() && !o.finalizada && !o.anulada;
 }
@@ -3930,7 +3964,9 @@ async function renderPresupuestoStage(o, { anexar = false, soloLectura = false }
       </div>
       ${esMecanicoCuenta() ? "" : htmlFotosPresupuesto(o)}
       ${soloLectura
-        ? `<p class="hint" style="margin:0.7rem 0 0;">La orden ya se cobró: para corregirla hay que anularla (PIN del propietario).</p>`
+        ? `<p class="hint" style="margin:0.7rem 0 0;">${puedeCorregirOrdenCobrada(o)
+            ? "La orden ya se cobró: para corregirla usa «✏️ Corregir orden cobrada» (PIN del propietario)."
+            : "La orden ya se cobró: para corregirla hay que anularla (PIN del propietario)."}</p>`
         : `<button class="btn small" id="btnAgregarItem" style="margin-top:0.7rem;">+ Agregar mano de obra o repuesto</button>
       <div id="aprobacionBox" style="margin-top:1rem; padding-top:1rem; border-top:1px solid var(--line);"></div>`}
     </div>`;
@@ -4556,6 +4592,7 @@ alHacerClicUnaVez(document.getElementById("btnAvanzar"), async () => {
       x.finalizadoEn = Date.now();
       x.margen = margen;
       if (creditoIdCreado) x.creditoId = creditoIdCreado;
+      else delete x.creditoId;   // 3.17.0: una orden reabierta y cobrada de contado no conserva el crédito anulado
     });
     registrarAuditoria("finalizar", "ordenes", ord.id, `${money(total)} · ${o.tipoCobro === "credito" ? `crédito #${creditoIdCreado}` : "contado"}`);
     encolarSync("ordenes", ord.id, "finalizar", null);

@@ -224,6 +224,14 @@
           p_orden_id: o.ordenUid, p_motivo: motivoValido(o.motivo), p_devolver_stock: !!o.devolverStock, p_device: o.deviceId || null,
         }, monto: null };
       },
+      /** 3.17.0 · «Corregir orden cobrada»: reabrir_orden deshace el cobro (caja compensada / crédito anulado) y deja la orden entregada sin
+          cobrar, para corregir los renglones y volver a cobrarla. Destructiva: PIN del propietario también para el admin. */
+      reabrirOrden: function (o) {
+        if (!o.ordenUid) falla("La orden todavía no tiene identidad en la nube");
+        return { rpc: "reabrir_orden", registro: o.ordenUid, params: {
+          p_orden_id: o.ordenUid, p_motivo: motivoValido(o.motivo), p_device: o.deviceId || null,
+        }, monto: null };
+      },
     };
   }
 

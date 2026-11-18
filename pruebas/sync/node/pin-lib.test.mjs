@@ -60,8 +60,9 @@ test("configuración: valores de Q-6 por defecto, ajustables y acotados", () => 
 // (el admin con su sesión). Ninguna para mecánico ni desarrollador. (Contrato 3.14: «solo el cajero», reemplazado a propósito.)
 test("catálogo OWNER-PIN-POLICY: destructivas para admin y cajero, sensibles solo cajero; mecánico y desarrollador nunca", () => {
   // 3.15 (Bloque 5): + restaurar_respaldo (contrato de la futura restauración en la nube: destructiva, solo admin)
-  const destructivas = ["anular_orden", "eliminar_usuario", "restaurar_respaldo", "reversar_abono", "reversar_caja", "reversar_credito", "reversar_venta"];
-  assert.deepEqual(Object.keys(M.ACCIONES_CON_PIN).sort(), ["ajustar_stock", "anular_orden", "eliminar_usuario", "registrar_devolucion", "restaurar_respaldo", "reversar_abono", "reversar_caja", "reversar_credito", "reversar_venta"]);
+  // 3.17.0 (Parte B): + reabrir_orden («corregir orden cobrada»: deshace el cobro) — destructiva como anular_orden
+  const destructivas = ["anular_orden", "eliminar_usuario", "reabrir_orden", "restaurar_respaldo", "reversar_abono", "reversar_caja", "reversar_credito", "reversar_venta"];
+  assert.deepEqual(Object.keys(M.ACCIONES_CON_PIN).sort(), ["ajustar_stock", "anular_orden", "eliminar_usuario", "reabrir_orden", "registrar_devolucion", "restaurar_respaldo", "reversar_abono", "reversar_caja", "reversar_credito", "reversar_venta"]);
   for (const [accion, def] of Object.entries(M.ACCIONES_CON_PIN)) {
     assert.ok(def.entidad); assert.equal(def.destructiva, destructivas.includes(accion), accion);
     assert.ok(!def.roles.includes("mecanico") && !def.roles.includes("desarrollador"), accion);
@@ -69,6 +70,7 @@ test("catálogo OWNER-PIN-POLICY: destructivas para admin y cajero, sensibles so
   }
   assert.deepEqual(M.ACCIONES_CON_PIN.eliminar_usuario.roles, ["admin"]); assert.equal(M.ACCIONES_CON_PIN.eliminar_usuario.entidad, "perfiles");
   assert.deepEqual(M.ACCIONES_CON_PIN.restaurar_respaldo, { entidad: "respaldos", roles: ["admin"], destructiva: true }, "B20: restaurar es destructiva y solo del admin");
+  assert.deepEqual(M.ACCIONES_CON_PIN.reabrir_orden, { entidad: "ordenes", roles: ["cajero", "admin"], destructiva: true }, "3.17: reabrir = como anular_orden");
 });
 
 test("admin: pide autorización SOLO para lo destructivo (PIN del propietario); lo sensible lo hace con su sesión", async () => {
