@@ -100,17 +100,17 @@
           var s = e === "web_cms" ? d.createObjectStore(e, { keyPath: "key" }) : d.createObjectStore(e, { keyPath: "id", autoIncrement: true });
           if (e !== "web_cms") s.createIndex("by_uid", "uid", { unique: true });
         });
-        if (tiene("meta")) return;   // upgrade: el resto ya existe
-        d.createObjectStore("meta", { keyPath: "k" });
-        var m = d.createObjectStore("mapa", { keyPath: "uid" });
-        m.createIndex("by_local", ["entidad", "local_id"], { unique: true });
-        var q = d.createObjectStore("outbox", { keyPath: "seq", autoIncrement: true });
-        q.createIndex("by_estado", "estado");
-        q.createIndex("by_registro", ["entidad", "uid"]);
-        d.createObjectStore("cursores", { keyPath: "entidad" });
-        d.createObjectStore("conflictos", { keyPath: "id", autoIncrement: true });
-        var b = d.createObjectStore("blobs", { keyPath: "id", autoIncrement: true });
-        b.createIndex("by_registro", ["entidad", "uid"]);
+        // almacenes internos: cada uno por su cuenta (aditivo: un upgrade solo crea lo que falta, nunca toca lo que ya existe)
+        if (!tiene("meta")) d.createObjectStore("meta", { keyPath: "k" });
+        if (!tiene("mapa")) d.createObjectStore("mapa", { keyPath: "uid" }).createIndex("by_local", ["entidad", "local_id"], { unique: true });
+        if (!tiene("outbox")) {
+          var q = d.createObjectStore("outbox", { keyPath: "seq", autoIncrement: true });
+          q.createIndex("by_estado", "estado");
+          q.createIndex("by_registro", ["entidad", "uid"]);
+        }
+        if (!tiene("cursores")) d.createObjectStore("cursores", { keyPath: "entidad" });
+        if (!tiene("conflictos")) d.createObjectStore("conflictos", { keyPath: "id", autoIncrement: true });
+        if (!tiene("blobs")) d.createObjectStore("blobs", { keyPath: "id", autoIncrement: true }).createIndex("by_registro", ["entidad", "uid"]);
       };
       // otra pestaña retiene la base (no ocurre con v1, salvo una versión futura abierta en otra pestaña): no se espera para
       // siempre — se reporta «Bloqueada» y quien llama decide reintentar (abrirSeguro)
