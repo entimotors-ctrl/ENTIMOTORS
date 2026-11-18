@@ -132,6 +132,7 @@ pruebas/sync/correr-sql.sh 17a                           # 17a-entrada, 17a-reab
 node --test pruebas/sync/node/b17-parte-b.test.mjs       # constructores puros (entradaStock, reabrirOrden, trabajoRapido, confirmar/rechazar)
 node --test pruebas/sync/node/                           # todas las piezas puras (incluida la base local v2 de sync-db.js)
 SYNC_NAVEGADORES=chromium node --test --test-concurrency=1 pruebas/sync/browser/b17-parte-b-app-real.test.mjs   # app real + api-server real (PIN)
+SYNC_NAVEGADORES=chromium node --test --test-concurrency=1 pruebas/sync/browser/b17-cliente-3161-con-17a.test.mjs   # Taller 3.16.1 (faee512) contra 17a
 ~/.venvs/playwright/bin/python -I pruebas/ui-telefono/t10_entrada.py                                            # «＋ Entrada» en teléfono (390 px)
 ```
 - La cadena de `fase17a` es la de `fase15e` + 15c 15d 15e 15f 15g (con los stubs `15c-realtime-stub.sql` y `15d-auth-stub.sql`) y después 17a.
