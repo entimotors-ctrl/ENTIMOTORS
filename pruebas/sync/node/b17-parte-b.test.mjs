@@ -72,3 +72,40 @@ describe("3.17 PARTE B · corregir una orden cobrada (reabrir_orden)", () => {
     assert.equal(K.finalizarOrden({ ...base, tipoCobro: "contado" }).params.p_credito_id, null);
   });
 });
+
+describe("3.17 PARTE B · Mi Trabajo · trabajo rápido", () => {
+  const ID = "00000000-0000-4000-9000-0000000000a1";
+  test("trabajoRapido arma registrar_trabajo_rapido (placa vacía = null, descripción recortada, crea: true)", () => {
+    const a = K.trabajoRapido({ uid: ID, descripcion: "  Cambio de aceite ", precio: "250", metodoPago: "efectivo", placa: "  ", ocurrioEn: "2026-11-17T10:00:00Z", deviceId: "dev-1" });
+    assert.equal(a.rpc, "registrar_trabajo_rapido");
+    assert.deepEqual(JSON.parse(JSON.stringify(a.meta)), { entidad: "trabajos_rapidos", uid: ID, crea: true });
+    assert.deepEqual(JSON.parse(JSON.stringify(a.params)), { p_id: ID, p_descripcion: "Cambio de aceite", p_precio: 250, p_metodo: "efectivo", p_placa: null, p_occurred_at: "2026-11-17T10:00:00Z", p_device: "dev-1" });
+    assert.equal(K.trabajoRapido({ descripcion: "Ajuste", precio: 10.5, metodoPago: "transferencia", placa: " abc123 " }).params.p_placa, "abc123");
+    assert.match(K.trabajoRapido({ descripcion: "Ajuste", precio: 1, metodoPago: "efectivo" }).params.p_id, /^[0-9a-f-]{36}$/);
+  });
+  test("trabajoRapido exige descripción de 3 a 200 letras, precio mayor a cero (vacío no es 0) y método efectivo o transferencia", () => {
+    const ok = { descripcion: "Ajuste", precio: 10, metodoPago: "efectivo" };
+    for (const descripcion of ["", "  ", "ab", " a ", null, undefined, "x".repeat(201)]) falla(() => K.trabajoRapido({ ...ok, descripcion }), /descripci/i);
+    assert.doesNotThrow(() => K.trabajoRapido({ ...ok, descripcion: "abc" }));
+    assert.doesNotThrow(() => K.trabajoRapido({ ...ok, descripcion: "x".repeat(200) }));
+    for (const precio of ["", " ", null, undefined]) falla(() => K.trabajoRapido({ ...ok, precio }), /precio/i);
+    for (const precio of [0, "0", -5, "abc"]) falla(() => K.trabajoRapido({ ...ok, precio }), /precio/i);
+    for (const metodoPago of ["tarjeta", "", null, "Efectivo"]) falla(() => K.trabajoRapido({ ...ok, metodoPago }), /efectivo|transferencia/i);
+    falla(() => K.trabajoRapido({ ...ok, placa: "x".repeat(16) }), /placa/i);
+  });
+  test("mapper trabajos_rapidos: solo lectura, snake_case → camelCase, en el orden de descarga de mecánico y de admin/cajero", () => {
+    for (const producto of ["mecanico", "admin"]) {
+      const c = cargar(producto), m = c.ENTIMOTORS_SYNC_MAPPERS.trabajos_rapidos;
+      assert.ok(m && m.soloLectura === true);
+      assert.deepEqual([m.tabla, m.store, m.entidad], ["trabajos_rapidos", "trabajos_rapidos", "trabajos_rapidos"]);
+      assert.ok(Array.from(c.ENTIMOTORS_SYNC_ORDEN).includes("trabajos_rapidos"), producto);
+      assert.ok(Array.from(c.SyncDB.ENTIDADES).includes("trabajos_rapidos"));
+    }
+    const m = cargar("mecanico").ENTIMOTORS_SYNC_MAPPERS.trabajos_rapidos;
+    const l = JSON.parse(JSON.stringify(m.aLocal({ id: ID, mecanico_id: "m-1", mecanico_nombre: "Luis", descripcion: "Cambio de aceite", precio: "250.00", metodo_pago: "efectivo", placa: null,
+      estado: "rechazado", venta_id: null, decidido_en: "2026-11-17T12:00:00Z", rechazo_motivo: "No llegó el dinero", occurred_at: "2026-11-17T10:00:00Z", creado_en: "2026-11-17T10:00:01Z" })));
+    assert.deepEqual(l, { mecanicoUid: "m-1", mecanicoNombre: "Luis", descripcion: "Cambio de aceite", precio: 250, metodoPago: "efectivo", placa: "", estado: "rechazado", ventaUid: null,
+      decididoEn: Date.parse("2026-11-17T12:00:00Z"), rechazoMotivo: "No llegó el dinero", ocurrioEn: Date.parse("2026-11-17T10:00:00Z") });
+    assert.deepEqual(JSON.parse(JSON.stringify(m.aCloud({ descripcion: "x" }))), {});
+  });
+});

@@ -119,6 +119,22 @@
           p_occurred_at: o.ocurrioEn, p_device: o.deviceId || null,
         } };
       },
+      /* 3.17 (Parte B): trabajo rápido del mecánico. Descripción 3–200 letras, precio > 0 (vacío NO es 0), método efectivo|transferencia;
+         la placa vacía viaja como null. Lo registra el mecánico; el dueño o el cajero lo confirma o rechaza en el Taller. */
+      trabajoRapido: function (o) {
+        var uid = o.uid || nuevoUuid();
+        var desc = texto(o.descripcion);
+        if (!desc || desc.length < 3 || desc.length > 200) falla("La descripción debe tener de 3 a 200 letras");
+        var precio = precioValido(o.precio, "trabajo");
+        if (!(precio > 0)) falla("El precio debe ser mayor a cero");
+        var metodo = texto(o.metodoPago);
+        if (metodo !== "efectivo" && metodo !== "transferencia") falla("Elige si te pagaron en efectivo o por transferencia");
+        var placa = texto(o.placa);
+        if (placa && placa.length > 15) falla("La placa admite hasta 15 caracteres");
+        return { rpc: "registrar_trabajo_rapido", meta: { entidad: "trabajos_rapidos", uid: uid, crea: true }, params: {
+          p_id: uid, p_descripcion: desc, p_precio: precio, p_metodo: metodo, p_placa: placa, p_occurred_at: o.ocurrioEn || null, p_device: o.deviceId || null,
+        } };
+      },
       /* 3.17 (Parte B): entrada de mercancía. Suma stock sin motivo ni PIN (admin y cajero) y SÍ puede esperar la señal en la cola:
          la nube suma la cantidad una sola vez (p_op) y, si el costo cambió, actualiza el costo del producto. */
       entradaStock: function (o) {

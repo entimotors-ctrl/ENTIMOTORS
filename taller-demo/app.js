@@ -3134,6 +3134,8 @@ async function renderMiTrabajo() {
   await renderMensajesMiTrabajo();
   await pintarBadgeMensajes();
 
+  await renderTrabajosRapidos();
+
   const mias = citas.filter(esTrabajoPropio).filter(c => !citaCerrada(c))
     .sort((a, b) => `${a.fecha}${a.hora}`.localeCompare(`${b.fecha}${b.hora}`));
   document.getElementById("miTrabajoCitas").innerHTML = mias.length ? mias.map(c => `
@@ -3179,6 +3181,96 @@ async function renderMiTrabajo() {
     el.addEventListener("click", () => openOrder(Number(el.dataset.id)));
   });
 }
+
+/* ================= 3.17.0 · MI TRABAJO · «＋ TRABAJO RÁPIDO» =================
+   El mecánico anota un trabajo suelto (sin orden) y cómo le pagaron. Sube por el outbox con registrar_trabajo_rapido (sin señal queda en
+   la cola); el dueño lo confirma («Recibí el dinero», entra a caja) o lo rechaza desde el Taller. Aquí solo se muestra el estado
+   propio del trabajo. La copia local provisional lleva el MISMO uid: la versión del servidor la reemplaza, nunca se duplica. */
+async function trabajosRapidosLocales() {
+  if (!syncBd) return [];
+  try { return await syncBd.datos.todos("trabajos_rapidos"); } catch (e) { return []; }
+}
+let trabajosRapidosPullEn = 0;
+async function renderTrabajosRapidos(sinPull) {
+  const caja = document.getElementById("miTrabajoRapidoBox");
+  if (!caja) return;
+  caja.style.display = esMecanicoCuenta() && syncBd ? "" : "none";
+  if (caja.style.display === "none") return;
+  // sin aviso en vivo para esta tabla: al abrir Mi trabajo se pregunta a la nube (como mucho cada 15 s) y se repinta solo si algo cambió
+  if (!sinPull && isOnline() && Date.now() - trabajosRapidosPullEn > 15000) {
+    trabajosRapidosPullEn = Date.now();
+    syncMotor.pull("trabajos_rapidos").then((r) => { if (r && r.ok) renderTrabajosRapidos(true); }).catch(() => {});
+  }
+  const hoy = FechaNegocio.hoy();
+  const [todos, ops] = await Promise.all([trabajosRapidosLocales(), syncBd.outbox.todos().catch(() => [])]);
+  const lista = todos.filter((t) => t.mecanicoUid === currentUser.perfilId && FechaNegocio.diaDe(t.ocurrioEn) === hoy)
+    .sort((a, b) => (b.ocurrioEn || 0) - (a.ocurrioEn || 0));
+  const cont = document.getElementById("miTrabajoRapidos");
+  if (!lista.length) { cont.innerHTML = `<div class="card"><p style="color:var(--text-muted); margin:0;">Hoy no has anotado trabajos rápidos.</p></div>`; return; }
+  cont.innerHTML = lista.map((t) => {
+    const op = ops.find((o) => o.rpc === "registrar_trabajo_rapido" && o.uid === t.uid);
+    let estado, clase = "soon", quitar = "";
+    if (op && op.estado === "rejected") { estado = `No se registró: ${esc(op.error?.mensaje || "rechazado")}`; clase = "due"; quitar = `<button type="button" class="btn small ghost" data-quitar-trabajo="${t.id}" data-seq="${op.seq}">Quitar</button>`; }
+    else if (t.estado === "confirmado") { estado = "Recibido por el dueño"; clase = "ok"; }
+    else if (t.estado === "rechazado") { estado = `No recibido: ${esc(t.rechazoMotivo || "sin motivo")}`; clase = "due"; }
+    else estado = op || t._pend ? "Por confirmar · pendiente de envío" : "Por confirmar";
+    const precio = Number.isInteger(t.precio) ? String(t.precio) : t.precio.toFixed(2);
+    return `<div class="card" style="margin-bottom:0.6rem;" data-trabajo-rapido="${esc(t.uid)}">
+      <div style="display:flex; justify-content:space-between; gap:0.6rem; align-items:baseline; flex-wrap:wrap;">
+        <span><b>${esc(t.descripcion)}</b> · L ${esc(precio)} · <span class="mant-badge ${clase}" data-estado-trabajo>${estado}</span></span>${quitar}
+      </div>
+      <div class="meta">${t.metodoPago === "transferencia" ? "Transferencia" : "Efectivo"}${t.placa ? " · placa " + esc(t.placa) : ""}</div>
+    </div>`;
+  }).join("");
+  cont.querySelectorAll("[data-quitar-trabajo]").forEach((b) => b.addEventListener("click", async () => {
+    await syncMotor.descartarRechazada(Number(b.dataset.seq));
+    await syncBd.transaccion(["trabajos_rapidos"], "readwrite", (t) => t.borrar("trabajos_rapidos", Number(b.dataset.quitarTrabajo)));
+    renderTrabajosRapidos(); programarChipNube();
+  }));
+}
+function abrirTrabajoRapido() {
+  document.getElementById("trabajoRapidoDescripcion").value = "";
+  document.getElementById("trabajoRapidoPrecio").value = "";
+  document.getElementById("trabajoRapidoPlaca").value = "";
+  document.getElementById("trabajoRapidoError").textContent = "";
+  document.querySelectorAll("#trabajoRapidoMetodo .seg-opt").forEach((b) => b.classList.toggle("active", b.dataset.metodo === "efectivo"));
+  document.getElementById("modalTrabajoRapido").classList.add("active");
+  document.getElementById("trabajoRapidoDescripcion").focus();
+}
+document.getElementById("btnTrabajoRapido")?.addEventListener("click", abrirTrabajoRapido);
+document.getElementById("btnCancelarTrabajoRapido")?.addEventListener("click", () => document.getElementById("modalTrabajoRapido").classList.remove("active"));
+document.querySelectorAll("#trabajoRapidoMetodo .seg-opt").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("#trabajoRapidoMetodo .seg-opt").forEach((x) => x.classList.toggle("active", x === b));
+}));
+const btnGuardarTrabajoRapido = document.getElementById("btnGuardarTrabajoRapido");
+if (btnGuardarTrabajoRapido) alHacerClicUnaVez(btnGuardarTrabajoRapido, async () => {
+  const error = document.getElementById("trabajoRapidoError");
+  error.textContent = "";
+  if (!esMecanicoCuenta() || !syncBd || !syncFin) { error.textContent = "Este dispositivo no está conectado a la nube del taller."; return; }
+  let op;
+  try {
+    op = syncFin.construir.trabajoRapido({
+      descripcion: document.getElementById("trabajoRapidoDescripcion").value,
+      precio: document.getElementById("trabajoRapidoPrecio").value.replace(",", "."),
+      metodoPago: document.querySelector("#trabajoRapidoMetodo .seg-opt.active")?.dataset.metodo,
+      placa: document.getElementById("trabajoRapidoPlaca").value,
+      ocurrioEn: new Date().toISOString(), deviceId: await syncBd.deviceId(),
+    });
+  } catch (e) { error.textContent = e.message; return; }
+  try {
+    const p = op.params;
+    await syncBd.transaccion(["trabajos_rapidos", "mapa"], "readwrite", async (t) => {
+      const id = await t.put("trabajos_rapidos", { uid: op.meta.uid, mecanicoUid: currentUser.perfilId, mecanicoNombre: currentUser.nombre || "", descripcion: p.p_descripcion,
+        precio: p.p_precio, metodoPago: p.p_metodo, placa: (p.p_placa || "").toUpperCase(), estado: "por_confirmar", ventaUid: null, decididoEn: null, rechazoMotivo: "",
+        ocurrioEn: Date.now(), _rev: 0, _base: null, _pend: true });
+      await t.put("mapa", { uid: op.meta.uid, entidad: "trabajos_rapidos", local_id: id });
+    });
+    await syncMotor.encolarRpc(op.rpc, op.params, op.meta);
+    document.getElementById("modalTrabajoRapido").classList.remove("active");
+    toast(isOnline() ? "Trabajo anotado: espera la confirmación del dueño" : "Sin conexión: el trabajo queda pendiente y se envía solo al volver la red");
+  } catch (e) { error.textContent = "No se pudo guardar el trabajo: " + (e.message || e); return; }
+  await renderTrabajosRapidos();
+});
 
 function etiquetaEtapa(key) {
   return STAGES.find(s => s.key === key)?.label || key || "—";

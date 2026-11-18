@@ -1,7 +1,7 @@
 /* ============================================================================
  * ENTIMOTORS OS · sync-db.js  (3.14.0 · SYNC-4)
  * ----------------------------------------------------------------------------
- * Base local de la sincronización: IndexedDB `entimotors_sync` (v1). Es una base
+ * Base local de la sincronización: IndexedDB `entimotors_sync` (v2 desde 3.17.0). Es una base
  * NUEVA e independiente: `entimotors_os_demo` (v6) NO se toca, ni se sube a v7,
  * para que un rollback a 3.13.0 pueda abrirla igual que siempre.
  *
@@ -19,10 +19,12 @@
   "use strict";
 
   var NOMBRE = "entimotors_sync";
-  var VERSION = 1;
+  /* v2 (3.17.0 · Parte B): almacén `trabajos_rapidos`. Una base v1 existente se actualiza SOLO añadiendo lo que le falta (no borra nada).
+     Costo conocido: una 3.16 o anterior (VERSION = 1) ya no puede abrir una base v2 → «base más nueva» (fail closed). */
+  var VERSION = 2;
   // Mismos nombres que la base de siempre (app.js). web_cms usa `key` como llave.
   var ENTIDADES = ["clientes", "motos", "citas", "ordenes", "inventario", "cotizaciones", "categorias_inv",
-    "ventas_rapidas", "caja_movimientos", "creditos", "web_cms", "auditoria"];
+    "ventas_rapidas", "caja_movimientos", "creditos", "web_cms", "auditoria", "trabajos_rapidos"];
   var OTRAS = ["meta", "mapa", "outbox", "cursores", "conflictos", "blobs"];
   /* SYNC-8: la identidad del DISPOSITIVO vive en su propia base, aparte de las cachés. Así es UNA por dispositivo
      (perfil de navegador), la misma para el Taller y para cada caché de mecánico (entimotors_sync_mec_*), no cambia al
@@ -92,10 +94,13 @@
       var req = idbf.open(nombre, VERSION);
       req.onupgradeneeded = function () {
         var d = req.result;
+        var tiene = function (n) { return !!(d.objectStoreNames && typeof d.objectStoreNames.contains === "function" && d.objectStoreNames.contains(n)); };
         ENTIDADES.forEach(function (e) {
+          if (tiene(e)) return;   // upgrade v1 → v2: solo se agrega lo que falta
           var s = e === "web_cms" ? d.createObjectStore(e, { keyPath: "key" }) : d.createObjectStore(e, { keyPath: "id", autoIncrement: true });
           if (e !== "web_cms") s.createIndex("by_uid", "uid", { unique: true });
         });
+        if (tiene("meta")) return;   // upgrade: el resto ya existe
         d.createObjectStore("meta", { keyPath: "k" });
         var m = d.createObjectStore("mapa", { keyPath: "uid" });
         m.createIndex("by_local", ["entidad", "local_id"], { unique: true });

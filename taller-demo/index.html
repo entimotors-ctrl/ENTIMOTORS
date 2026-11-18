@@ -412,7 +412,9 @@
     input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]) { min-height: 44px; }
     .btn, .acciones button, .acciones-renglon button { min-width: 44px; min-height: 44px; }
     .btn, .cat-chip { display: inline-flex; align-items: center; justify-content: center; }
+    #trabajoRapidoMetodo .seg-opt { min-height: 52px; }
   }
+  #trabajoRapidoMetodo .seg-opt { font-size: 1rem; padding: 0.8rem 0.5rem; }
 
   .cot-totales { display: grid; gap: 0.25rem; margin-bottom: 0.9rem; font-size: 0.88rem; }
   .cot-totales div { display: flex; justify-content: space-between; }
@@ -1311,6 +1313,13 @@
       <p class="hint" id="miTrabajoVivo" style="margin:-0.4rem 0 0.8rem;"></p>
       <h3 class="font-display" style="font-size:0.95rem; margin:0 0 0.5rem;">Historial de mensajes <span class="badge" id="miTrabajoMsgBadge" style="display:none;"></span></h3>
       <div id="miTrabajoMensajes" style="margin-bottom:1.2rem;"></div>
+      <div id="miTrabajoRapidoBox" style="display:none; margin-bottom:1.2rem;">
+        <div style="display:flex; justify-content:space-between; gap:0.6rem; align-items:center; margin-bottom:0.5rem; flex-wrap:wrap;">
+          <h3 class="font-display" style="font-size:0.95rem; margin:0;">Mis trabajos rápidos de hoy</h3>
+          <button type="button" class="btn primary small" id="btnTrabajoRapido">＋ Trabajo rápido</button>
+        </div>
+        <div id="miTrabajoRapidos"></div>
+      </div>
       <h3 class="font-display" style="font-size:0.95rem; margin:0 0 0.5rem;">Mis citas</h3>
       <div id="miTrabajoCitas"></div>
       <h3 class="font-display" style="font-size:0.95rem; margin:1.2rem 0 0.5rem;">Mis órdenes abiertas</h3>
@@ -2372,6 +2381,30 @@
       <button class="btn ghost" id="btnAjustarStock" style="display:none;">Ajustar stock</button>
       <button class="btn" id="btnEntradaStock" style="display:none;">＋ Entrada</button>
       <button class="btn primary" id="btnEditarRepuesto">Editar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: trabajo rápido del mecánico (3.17.0). Lo que cobró por un trabajo suelto; el dueño lo confirma al recibir el dinero. -->
+<div class="modal-bg" id="modalTrabajoRapido">
+  <div class="modal">
+    <h3>＋ Trabajo rápido</h3>
+    <p class="hint" style="margin-top:0;">Para un trabajo sin orden. Queda «por confirmar» hasta que el dueño reciba el dinero.</p>
+    <label for="trabajoRapidoDescripcion">¿Qué hiciste?</label>
+    <input type="text" id="trabajoRapidoDescripcion" maxlength="200" autocomplete="off" placeholder="Ej. Cambio de aceite">
+    <label for="trabajoRapidoPrecio">Precio (L.)</label>
+    <input type="number" id="trabajoRapidoPrecio" step="0.01" min="0" inputmode="decimal">
+    <label>¿Cómo te pagaron?</label>
+    <div class="seg-toggle" id="trabajoRapidoMetodo">
+      <button type="button" class="seg-opt active" data-metodo="efectivo">💵 Efectivo</button>
+      <button type="button" class="seg-opt" data-metodo="transferencia">🏦 Transferencia</button>
+    </div>
+    <label for="trabajoRapidoPlaca">Placa · opcional</label>
+    <input type="text" id="trabajoRapidoPlaca" maxlength="15" autocomplete="off">
+    <p class="aviso-error" id="trabajoRapidoError" role="alert" style="color:var(--red); margin:0 0 0.6rem;"></p>
+    <div class="modal-actions">
+      <button class="btn ghost" id="btnCancelarTrabajoRapido">Cancelar</button>
+      <button class="btn primary" id="btnGuardarTrabajoRapido">Guardar trabajo</button>
     </div>
   </div>
 </div>

@@ -549,15 +549,32 @@
     };
   }
 
+  /* 3.17.0 · PARTE B · TRABAJOS RÁPIDOS del mecánico (sync-17a-parte-b.sql). SOLO LECTURA: se registran con la RPC
+     registrar_trabajo_rapido por el outbox y el dueño/cajero los decide con confirmar/rechazar. Se registra para TODA cuenta de nube: RLS
+     decide qué baja (el mecánico, solo los suyos; admin y cajero, todos). Lo que se muestra es el estado propio del trabajo: una venta
+     confirmada que luego se anule no se cruza aquí. */
+  mappers.trabajos_rapidos = {
+    entidad: "trabajos_rapidos", tabla: "trabajos_rapidos", store: "trabajos_rapidos", soloLectura: true,
+    columnas: [], tiempos: [], fks: [],
+    aCloud: function () { return {}; },
+    aLocal: function (r) {
+      return {
+        mecanicoUid: r.mecanico_id || null, mecanicoNombre: r.mecanico_nombre || "", descripcion: r.descripcion || "", precio: Number(r.precio),
+        metodoPago: r.metodo_pago, placa: r.placa || "", estado: r.estado, ventaUid: r.venta_id || null, decididoEn: ms2(r.decidido_en),
+        rechazoMotivo: r.rechazo_motivo || "", ocurrioEn: ms2(r.occurred_at || r.creado_en),
+      };
+    },
+  };
+
   // "inventario" va DESPUÉS de "categorias_inv" (SYNC-7A): su fk categoriaId se resuelve por el mapa
   // local↔uid, que solo existe una vez que categorias_inv ya se sincronizó (mismo motivo que "ordenes" va
   // después de "clientes"/"motos").
   var orden = ["clientes", "motos", "citas", "categorias_inv", "inventario", "cotizaciones", "ordenes"];
   // SYNC-7B: el dinero va al final — sus llaves foráneas (clientes, ordenes, ventas, créditos) ya están en el mapa.
-  if (!esMecanico) orden = orden.concat(["ventas_rapidas", "creditos", "caja_movimientos", "mensajes"]);
+  if (!esMecanico) orden = orden.concat(["ventas_rapidas", "creditos", "caja_movimientos", "mensajes", "trabajos_rapidos"]);
   // 3.15 (Bloque 3): el mecánico solo descarga lo que PUEDE leer (sus citas, sus órdenes, sus mensajes). Hasta 3.14.1 pedía
   // además clientes/motos/categorías/inventario/cotizaciones: 5 peticiones por ciclo que RLS devolvía siempre vacías.
-  else orden = ["citas", "ordenes", "mensajes"];
+  else orden = ["citas", "ordenes", "mensajes", "trabajos_rapidos"];
 
   global.ENTIMOTORS_SYNC_MAPPERS = mappers;
   global.ENTIMOTORS_SYNC_ORDEN = orden;

@@ -226,7 +226,7 @@ describe("sync-db.js · abrirSeguro (fail closed, sin borrar nada)", () => {
     const r2 = await cargar("sync-db.js", { crypto: globalThis.crypto }).SyncDB.abrirSeguro({ nombre: "x", ...ops });
     assert.equal(r.ok, false); assert.equal(r.tipo, "no-disponible"); assert.equal(r2.tipo, "no-disponible");
   });
-  test("la versión de la base local NO sube (sigue v1: la 3.14.1 puede volver a abrirla) y los mensajes usan el almacén existente", () => {
-    assert.equal(SyncDB.version, 1); assert.equal(SyncDB.ALMACEN_MENSAJES, "auditoria"); assert.ok(SyncDB.ENTIDADES.includes("auditoria"));
+  test("la base local sube a v2 en 3.17.0 (almacén trabajos_rapidos) y los mensajes siguen usando el almacén existente", () => {
+    assert.equal(SyncDB.version, 2); assert.ok(SyncDB.ENTIDADES.includes("trabajos_rapidos")); assert.equal(SyncDB.ALMACEN_MENSAJES, "auditoria"); assert.ok(SyncDB.ENTIDADES.includes("auditoria"));
   });
 });

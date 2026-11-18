@@ -5,6 +5,8 @@
 //   · «✏️ Corregir orden cobrada» (reabrir_orden, con el PIN del propietario por el api-server REAL): aviso → motivo → PIN → renglones
 //     editables → cobrar otra vez (contado: ingreso 500, reverso −500, ingreso 600; crédito: el viejo se anula y nace uno NUEVO).
 //     Mecánico y orden anulada: sin botón. Sin red: dice que necesita conexión y no encola nada.
+//   · Mi Trabajo (build de mecánicos): «＋ Trabajo rápido» → «Por confirmar»; sin red queda en la cola y sube UNA vez; el dueño confirma o
+//     rechaza (RPC reales como admin) y la lista lo refleja; el mecánico solo ve los suyos
 //   SYNC_NAVEGADORES=chromium node --test --test-concurrency=1 pruebas/sync/browser/b17-parte-b-app-real.test.mjs
 import test, { describe, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -27,8 +29,8 @@ function sembrar(cant) {
 const existencia = () => Number(uno(`select cantidad from public.inventario where id = '${INV}'`));
 
 let n = 0;
-async function abrir(nav, rol, { apiUrl = "" } = {}) {
-  const d = await abrirDispositivo({ navegador: nav, nombre: `17b-${rol}-${nav}-${++n}`, pagina: "index.html", real: true, apiUrl });
+async function abrir(nav, rol, { apiUrl = "", producto = null } = {}) {
+  const d = await abrirDispositivo({ navegador: nav, nombre: `17b-${rol}-${nav}-${++n}`, pagina: "index.html", real: true, apiUrl, producto });
   await d.eval(async (a) => {
     window.__toasts = []; window.toast = (m) => window.__toasts.push(String(m));
     if (!window.__fetchReal) {
@@ -336,6 +338,129 @@ for (const nav of NAVS) {
       assert.equal(r.toasts.length, 1); assert.match(r.toasts[0], /necesita conexión/);
       assert.deepEqual(r.modales, []); assert.equal(r.cola, 0, "no se encola");
       assert.equal(uno(`select finalizada || '|' || reaperturas from public.ordenes where id = '${O}'`), "true|0");
+    });
+  });
+}
+
+/* ---------- Mi Trabajo · «＋ Trabajo rápido» (build de mecánicos) ---------- */
+const decidir = async (rpc, cuerpo) => {
+  const r = await fetch(`${pila.REST_URL}/rest/v1/rpc/${rpc}`, { method: "POST", headers: { apikey: "a", Authorization: "Bearer " + pila.jwt(PERFILES.admin), "Content-Type": "application/json" },
+    body: JSON.stringify({ p_op: crypto.randomUUID(), ...cuerpo }) });
+  assert.equal(r.status, 200, await r.clone().text());
+};
+const anotar = (d, { descripcion, precio, metodo = "efectivo", placa = "" }) => d.eval(async (a) => {
+  window.__toasts = [];
+  await renderMiTrabajo();
+  const visible = document.getElementById("miTrabajoRapidoBox").style.display !== "none";
+  document.getElementById("btnTrabajoRapido").click();
+  await new Promise((r) => setTimeout(r, 100));
+  document.getElementById("trabajoRapidoDescripcion").value = a.descripcion;
+  document.getElementById("trabajoRapidoPrecio").value = a.precio;
+  document.getElementById("trabajoRapidoPlaca").value = a.placa;
+  document.querySelector(`#trabajoRapidoMetodo [data-metodo="${a.metodo}"]`).click();
+  document.getElementById("btnGuardarTrabajoRapido").click();
+  for (let i = 0; i < 100 && !window.__toasts.length && !document.getElementById("trabajoRapidoError").textContent; i++) await new Promise((r) => setTimeout(r, 100));
+  return { visible, error: document.getElementById("trabajoRapidoError").textContent, toasts: window.__toasts.slice() };
+}, { descripcion, precio, metodo, placa });
+const filasMT = (d) => d.eval(async () => { await renderMiTrabajo(); return [...document.querySelectorAll("#miTrabajoRapidos [data-trabajo-rapido]")].map((e) => e.innerText.replace(/\s+/g, " ").trim()); });
+
+for (const nav of NAVS) {
+  describe(`3.17 · Parte B · Mi Trabajo · trabajo rápido · ${nav}`, () => {
+    const abiertos = [];
+    const abrirM = async (rol = "mecanico") => { const d = await abrir(nav, rol, { producto: "mecanico" }); abiertos.push(d); return d; };
+    afterEach(async () => { for (const d of abiertos.splice(0)) await d.cerrar(); });
+    after(async () => { for (const d of abiertos.splice(0)) await d.cerrar(); });
+
+    test("«Cambio de aceite · L 250 · Por confirmar»; la nube lo tiene; confirmado → «Recibido por el dueño»; otro rechazado → «No recibido: motivo» (con texto escapado)", async () => {
+      pila.limpiar();
+      const d = await abrirM();
+      const r = await anotar(d, { descripcion: "Cambio de aceite", precio: "250" });
+      assert.equal(r.visible, true); assert.equal(r.error, "");
+      assert.match((await filasMT(d))[0], /^Cambio de aceite · L 250 · Por confirmar · pendiente de envío Efectivo$|^Cambio de aceite · L 250 · Por confirmar Efectivo$/);
+      assert.ok(await d.eval(() => window.__esperarCola(20000)));
+      assert.equal(uno("select descripcion || '|' || precio || '|' || metodo_pago || '|' || coalesce(placa, 'NULL') || '|' || estado || '|' || mecanico_id from public.trabajos_rapidos"), `Cambio de aceite|250.00|efectivo|NULL|por_confirmar|${PERFILES.mecanico}`);
+      const id = uno("select id from public.trabajos_rapidos");
+      await d.eval(() => syncMotor.pull("trabajos_rapidos"));
+      assert.equal((await d.eval(() => syncBd.datos.todos("trabajos_rapidos"))).length, 1, "la copia del servidor reemplaza a la provisional");
+      assert.match((await filasMT(d))[0], /^Cambio de aceite · L 250 · Por confirmar Efectivo$/);
+      await decidir("confirmar_trabajo_rapido", { p_id: id });
+      await d.eval(() => syncMotor.pull("trabajos_rapidos"));
+      assert.match((await filasMT(d))[0], /^Cambio de aceite · L 250 · Recibido por el dueño Efectivo$/);
+      const x = await anotar(d, { descripcion: "<b>Frenos</b>", precio: "100", metodo: "transferencia", placa: "abc123" });
+      assert.equal(x.error, "");
+      assert.ok(await d.eval(() => window.__esperarCola(20000)));
+      const id2 = uno("select id from public.trabajos_rapidos where estado = 'por_confirmar'");
+      await decidir("rechazar_trabajo_rapido", { p_id: id2, p_motivo: "<i>No llegó</i>" });
+      await d.eval(() => syncMotor.pull("trabajos_rapidos"));
+      const f = await filasMT(d);
+      assert.ok(f.some((t) => /^<b>Frenos<\/b> · L 100 · No recibido: <i>No llegó<\/i> Transferencia · placa ABC123$/.test(t)), JSON.stringify(f));
+      assert.equal(await d.eval(() => document.querySelectorAll("#miTrabajoRapidos b b, #miTrabajoRapidos i").length), 0, "nada se interpretó como HTML");
+    });
+
+    test("una base local v1 (3.16) sube a v2 sin perder nada: conserva sus datos y gana el almacén trabajos_rapidos", async () => {
+      const d = await abrirM();
+      const r = await d.eval(async () => {
+        const nombre = "v1_" + Date.now();
+        await new Promise((ok, mal) => {
+          const q = indexedDB.open(nombre, 1);
+          q.onupgradeneeded = () => {
+            const db = q.result; db.createObjectStore("meta", { keyPath: "k" });
+            for (const e of ["clientes", "ordenes", "auditoria"]) db.createObjectStore(e, { keyPath: "id", autoIncrement: true }).createIndex("by_uid", "uid", { unique: true });
+          };
+          q.onsuccess = () => { const t = q.result.transaction(["clientes"], "readwrite"); t.objectStore("clientes").add({ uid: "u-1", nombre: "Ana" }); t.oncomplete = () => { q.result.close(); ok(); }; };
+          q.onerror = () => mal(q.error);
+        });
+        const bd = await SyncDB.abrir({ nombre });
+        const clientes = await bd.datos.todos("clientes");
+        await bd.transaccion(["trabajos_rapidos"], "readwrite", (t) => t.put("trabajos_rapidos", { uid: "t-1", descripcion: "x" }));
+        const n = (await bd.datos.todos("trabajos_rapidos")).length;
+        return { clientes: clientes.map((c) => c.nombre), n };
+      });
+      assert.deepEqual(r.clientes, ["Ana"]); assert.equal(r.n, 1);
+    });
+
+    test("validación: sin descripción o sin precio no guarda nada ni encola; precio 0 también falla", async () => {
+      pila.limpiar();
+      const d = await abrirM();
+      for (const c of [{ descripcion: "", precio: "50" }, { descripcion: "Ajuste", precio: "" }, { descripcion: "Ajuste", precio: "0" }]) {
+        const r = await anotar(d, c);
+        assert.notEqual(r.error, "", JSON.stringify(c));
+      }
+      assert.equal(await d.eval(async () => (await syncBd.outbox.todos()).length), 0);
+      assert.equal(uno("select count(*) from public.trabajos_rapidos"), "0");
+    });
+
+    test("sin señal queda en la cola «pendiente de envío»; al volver la red sube UNA vez aunque se pierda la respuesta", async () => {
+      pila.limpiar();
+      const d = await abrirM();
+      await d.eval(() => { window.__sinRed = true; forcedOffline = true; return true; });
+      const r = await anotar(d, { descripcion: "Ajuste de cadena", precio: "80" });
+      assert.match(r.toasts[0], /Sin conexión/);
+      assert.match((await filasMT(d))[0], /^Ajuste de cadena · L 80 · Por confirmar · pendiente de envío Efectivo$/);
+      assert.equal(uno("select count(*) from public.trabajos_rapidos"), "0");
+      const v = await d.eval(async () => {
+        window.__sinRed = false; forcedOffline = false; window.__perderRespuestaDe = "registrar_trabajo_rapido";
+        const vacia = await window.__esperarCola(70000);
+        await syncMotor.pull("trabajos_rapidos");
+        return { vacia, rechazos: (await syncBd.outbox.todos()).filter((o) => o.estado === "rejected").length, filas: (await syncBd.datos.todos("trabajos_rapidos")).length };
+      }, null, { plazoMs: 90000 });
+      assert.equal(v.vacia, true); assert.equal(v.rechazos, 0); assert.equal(v.filas, 1);
+      assert.equal(uno("select count(*) from public.trabajos_rapidos"), "1", "respuesta perdida + reintento = UN trabajo");
+      assert.match((await filasMT(d))[0], /^Ajuste de cadena · L 80 · Por confirmar Efectivo$/);
+    });
+
+    test("el mecánico solo baja los suyos (RLS) y el cajero baja todos por el mismo almacén", async () => {
+      pila.limpiar();
+      pila.sql(`insert into public.trabajos_rapidos (id, mecanico_id, mecanico_nombre, descripcion, precio, metodo_pago, occurred_at)
+        values ('00000000-0000-4000-9000-000000001799', '${PERFILES.mecanico2}', 'Mec Dos', 'Trabajo de Dos', 10, 'efectivo', now());`);
+      const a = await abrirM();
+      await anotar(a, { descripcion: "Trabajo de Uno", precio: "10" });
+      assert.ok(await a.eval(() => window.__esperarCola(20000)));
+      await a.eval(() => syncMotor.pullTodo());
+      assert.equal(await a.eval(async () => (await syncBd.datos.todos("trabajos_rapidos")).length), 1, "no baja el del otro mecánico");
+      assert.match((await filasMT(a))[0], /^Trabajo de Uno/);
+      const c = await abrir(nav, "cajero"); abiertos.push(c);
+      assert.equal(await c.eval(async () => { await syncMotor.pull("trabajos_rapidos"); return (await syncBd.datos.todos("trabajos_rapidos")).length; }), 2);
     });
   });
 }
