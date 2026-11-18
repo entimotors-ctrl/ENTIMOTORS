@@ -1,6 +1,8 @@
 -- ENTIMOTORS OS 3.17.0 · PARTE B · ROLLBACK de sync-17a-parte-b.sql · NO EJECUTADO EN PRODUCCIÓN
 -- SE NIEGA si ya existen movimientos 'entrada' (el ledger solo se agrega: no se borran ni se reetiquetan). Quita la RPC y devuelve el
 -- CHECK de tipos al de SYNC-1. Va ANTES de los rollbacks de 15x.
+-- Sin ruta sync.forzar_rollback para las entradas: el CHECK original no se puede restaurar mientras existan filas tipo entrada, y el ledger
+-- es append-only (borrarlas falsificaría el historial de inventario). Las tareas siguientes añaden aquí sus propias negativas.
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
 SET LOCAL lock_timeout = '5s';
@@ -9,7 +11,7 @@ DO $pre$
 DECLARE n int;
 BEGIN
   SELECT count(*) INTO n FROM public.inventario_movimientos WHERE tipo = 'entrada';
-  IF n > 0 THEN RAISE EXCEPTION 'ROLLBACK STOP: hay % movimiento(s) de entrada de mercancía en el ledger (solo se agrega); no se puede quitar el tipo', n; END IF;
+  IF n > 0 THEN RAISE EXCEPTION 'SYNC-17A ROLLBACK STOP: hay % movimiento(s) de entrada de mercancía en el ledger (solo se agrega); no se puede quitar el tipo', n; END IF;
 END
 $pre$;
 

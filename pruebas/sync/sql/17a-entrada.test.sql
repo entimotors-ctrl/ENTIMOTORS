@@ -3,8 +3,12 @@
 DO $$
 BEGIN
   INSERT INTO public.inventario (id, nombre, precio_venta, costo_compra, cantidad) VALUES
-    (pg_temp.id(1701), 'Bujía', 50, 120, 6), (pg_temp.id(1702), 'Cadena', 90, 200, 4),
-    (pg_temp.id(1703), 'Filtro', 40, 10, 5), (pg_temp.id(1704), 'Borrado', 40, 10, 5);
+    (pg_temp.id(1701), 'Bujía', 50, 120, 0), (pg_temp.id(1702), 'Cadena', 90, 200, 0),
+    (pg_temp.id(1703), 'Filtro', 40, 10, 0), (pg_temp.id(1704), 'Borrado', 40, 10, 0);
+  -- el stock inicial entra por el ledger (apertura), como en producción, para que stock = ledger
+  INSERT INTO public.inventario_movimientos (inventario_id, tipo, cantidad, motivo) VALUES
+    (pg_temp.id(1701), 'apertura', 6, 'apertura'), (pg_temp.id(1702), 'apertura', 4, 'apertura'),
+    (pg_temp.id(1703), 'apertura', 5, 'apertura'), (pg_temp.id(1704), 'apertura', 5, 'apertura');
   UPDATE public.inventario SET deleted_at = now() WHERE id = pg_temp.id(1704);
 END $$;
 
@@ -100,4 +104,15 @@ BEGIN
   PERFORM public.registrar_entrada_stock(pg_temp.id(1730), pg_temp.id(1703), 1);
   PERFORM pg_temp.fin();
   PERFORM pg_temp.t('requiere_revision se resuelve si el saldo queda ≥ 0', (SELECT NOT requiere_revision AND revision_motivo IS NULL FROM public.inventario WHERE id = pg_temp.id(1703)));
+END $$;
+
+-- invariantes (como admin) al final del escenario: deben aceptar el tipo 'entrada'
+DO $$
+DECLARE v jsonb; f jsonb;
+BEGIN
+  PERFORM pg_temp.como(1);
+  v := public.verificar_invariantes(); f := public.finanzas_invariantes();
+  PERFORM pg_temp.fin();
+  PERFORM pg_temp.t('verificar_invariantes() = [] (' || v::text || ')', v = '[]'::jsonb);
+  PERFORM pg_temp.t('finanzas_invariantes() = [] (' || f::text || ')', f = '[]'::jsonb);
 END $$;

@@ -733,7 +733,7 @@ fase17a() {
   s=$(correr t_17a_a "$SQLDIR/sync-17a-parte-b.sql") && ok "sync-17a aplica sobre la cadena + 15g" || { mal "sync-17a falló: $(tail -6 <<<"$s")"; return; }
   s=$(correr t_17a_a "$SQLDIR/sync-17a-parte-b.sql") && ok "sync-17a re-aplica (forward x2, idempotente)" || mal "sync-17a no es idempotente: $(tail -4 <<<"$s")"
   pruebas t_17a_a "$AQUI/sql/17a-entrada.test.sql"
-  s=$(correr t_17a_a "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "ROLLBACK STOP" <<<"$s" && ok "rollback se NIEGA con entradas en el ledger" || mal "rollback no se negó con entradas: $(tail -3 <<<"$s")"
+  s=$(correr t_17a_a "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "SYNC-17A ROLLBACK STOP" <<<"$s" && ok "rollback se NIEGA con entradas en el ledger" || mal "rollback no se negó con entradas: $(tail -3 <<<"$s")"
   "$AQUI/entorno-local.sh" borra t_17a_a >/dev/null
   "$AQUI/entorno-local.sh" copia t_17a_b >/dev/null
   correr t_17a_b "$AQUI/sql/15c-realtime-stub.sql" >/dev/null; correr t_17a_b "$AQUI/sql/15d-auth-stub.sql" >/dev/null
