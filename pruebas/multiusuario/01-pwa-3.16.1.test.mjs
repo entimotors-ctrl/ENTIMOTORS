@@ -2,6 +2,9 @@
 // Mismas comprobaciones que 01-pwa-3.16.0 (que sigue vigilando la release 3.16.0 sobre el commit d991c05), con el contrato de 3.16.1:
 // 21 etiquetas ?v=, 20 entradas versionadas del SHELL (25 en total; 3.16.1 no añade scripts) y las versiones anteriores (3.16.0, 3.15.1,
 // 3.15.0…) como «versiones viejas»: sus cachés se borran al activar la nueva.
+// 3.17.0: este es el CONTRATO de la release 3.16.1 → se ejecuta, sin cambiar una sola aserción, contra la instantánea inmutable del commit
+// faee512 (tag v3.16.1; helpers/usar-3161.mjs, PRIMER import). El contrato vigente de 3.17.0 está en 01-pwa-3.17.0.
+import "./helpers/usar-3161.mjs";
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { leer } from "./helpers/entorno.mjs";

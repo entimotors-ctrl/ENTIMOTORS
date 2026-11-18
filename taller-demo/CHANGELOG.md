@@ -1,5 +1,35 @@
 # Registro de cambios · ENTIMOTORS OS
 
+## 3.17.0 — parte B: entradas, reabrir orden, trabajos rápidos (noviembre de 2026)
+
+> **Alcance: base de datos, backend y frontends.** Migración nueva `sync-17a-parte-b.sql` (rollback `sync-17a-rollback.sql`) y
+> `api-server/src/lib/pin.ts` (`reabrir_orden` entre las acciones con PIN). La migración se aplica en Supabase ANTES de publicar
+> cualquier cliente 3.17.0 (los clientes bajan `trabajos_rapidos` y la venta manda siempre `p_mecanico_id`).
+
+### Entrada de mercancía sin PIN y sin señal (cambio 2)
+- `registrar_entrada_stock` (admin y cajero, sin PIN, idempotente por `op_id`): solo sube stock, movimiento `tipo = 'entrada'`,
+  costo opcional (cambia `costo_compra`) y auditoría `entrada-stock`. En la app va por la cola: sin señal se guarda y se sube después.
+
+### Corregir una orden ya cobrada (cambio 5)
+- `reabrir_orden` con PIN del propietario (también para el admin) y motivo: compensa el cobro en caja, anula el crédito con sus abonos
+  compensados y deja la orden «Entregada sin cobrar» para corregirla y volver a cobrarla. Los cobros se numeran por orden
+  (`orden_cobro`): un solo ingreso vivo por orden en cada momento. Botón «Corregir orden cobrada»; necesita conexión.
+
+### Trabajos rápidos del mecánico (cambio 8)
+- Tabla `trabajos_rapidos` (solo lectura por RLS; se escribe por RPC) y `registrar_trabajo_rapido`, `confirmar_trabajo_rapido`,
+  `rechazar_trabajo_rapido` y `trabajos_rapidos_resumen`. Mi Trabajo: «Trabajo rápido» funciona sin señal. Finanzas: «Por confirmar»
+  («Recibí el dinero» registra la venta; «No lo recibí» pide motivo) y resumen por mecánico (Hoy / Semana / Mes, por día de cobro).
+  El TPV puede anotar el mecánico de un cobro (`p_mecanico_id`).
+- La base local del navegador (`sync-db.js`) pasa de la versión 1 a la 2 (almacén `trabajos_rapidos`). Una app 3.16.x ya no puede
+  abrir una base subida a 3.17.0: la vuelta atrás oficial es la build «3.16.2-vuelta» (3.16.1 que abre la base v2).
+
+### Pruebas y versión
+- SQL: `pruebas/sync/correr-sql.sh 17a` (`17a-entrada`, `17a-reabrir`, `17a-trabajos-rapidos`, forward ×2 y rollback). Node:
+  `pruebas/sync/node/b17-parte-b.test.mjs`. Navegador: `pruebas/sync/browser/b17-parte-b-app-real.test.mjs`.
+- Contratos nuevos `01-pwa-3.17.0`, `16h-alcance-3.17.0` y `26g-manifest-3.17.0`; los de 3.16.1 corren sobre la instantánea `faee512`.
+  El arnés de navegador prueba la actualización 3.16.1 → 3.17.0.
+- Caché `entimotors-v3.17.0` (Mi Trabajo: `entimotors-mitrabajo-v3.17.0`), 21 etiquetas `?v=` y 20 entradas versionadas del `SHELL`.
+
 ## 3.16.1 — lo que encontró el cliente probando 3.16.0 (noviembre de 2026)
 
 > **Alcance: solo frontends.** Base de datos y backend de 3.15.0 sin cambios.

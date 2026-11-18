@@ -4,7 +4,28 @@ Sistema de gestión para un taller de motocicletas. Recibe la moto, la sigue por
 seis etapas de reparación, cobra, controla el inventario, lleva la caja y los
 créditos, y le manda al cliente su factura por WhatsApp.
 
-**Versión actual:** 3.16.1 · **Datos del taller:** Supabase (nube) + caché local offline · **Esquema local 3.13:** IndexedDB v6 (se conserva)
+**Versión actual:** 3.17.0 · **Datos del taller:** Supabase (nube) + caché local offline · **Esquema local 3.13:** IndexedDB v6 (se conserva)
+
+---
+
+## Novedades de 3.17.0
+
+Cambios del cliente que necesitan base de datos (parte B).
+
+- **Entrada de mercancía sin PIN y sin señal.** El administrador y el cajero suman mercancía a un repuesto sin pedir el PIN del
+  propietario; sin señal queda guardada y se sube sola cuando vuelve la red (una sola vez, aunque se reintente). Si se escribe otro
+  costo, cambia el costo del repuesto. Solo sube stock: nunca deja existencias negativas.
+- **Corregir una orden ya cobrada.** «Corregir orden cobrada» reabre la orden con el PIN del propietario y un motivo: el cobro se
+  deshace (la caja lo compensa; si fue a crédito, el crédito se anula con sus abonos compensados), se corrigen los renglones y se
+  vuelve a cobrar. Necesita conexión.
+- **Trabajos rápidos del mecánico.** En Mi Trabajo el mecánico anota un trabajo rápido (descripción, precio, efectivo o
+  transferencia, placa); el dueño o el cajero lo confirman en Finanzas («Recibí el dinero» → entra a la caja como venta) o lo
+  rechazan con motivo. Finanzas muestra un resumen por mecánico (Hoy / Semana / Mes). El TPV puede anotar el mecánico de un cobro.
+- **Cambia la base de datos y el backend:** migración `sync-17a-parte-b.sql` (con su `sync-17a-rollback.sql`) y `api-server`
+  (`reabrir_orden` entre las acciones con PIN). La migración va a Supabase **antes** que cualquier cliente 3.17.0. La base local del
+  navegador pasa a la versión 2 (`trabajos_rapidos`): para volver atrás se usa la build «3.16.2-vuelta», no la 3.16.1.
+- Caché `entimotors-v3.17.0` (Mi Trabajo: `entimotors-mitrabajo-v3.17.0`). La actualización no es automática: la app avisa y la
+  persona decide.
 
 ---
 
@@ -176,8 +197,8 @@ auditoría y seis documentos imprimibles que se pueden enviar como imagen o PDF.
 
 | Producto | Quién entra | Caché | Base local |
 |---|---|---|---|
-| **ENTIMOTORS Taller** | administrador y cajero con cuenta; miembros de la lista local `TEAM` si existe `config-local.js` | `entimotors-v3.16.1` | nube + caché `entimotors_sync` (sin nube: `entimotors_os_demo`) |
-| **ENTIMOTORS Mi Trabajo** | únicamente **mecánicos con cuenta activa** | `entimotors-mitrabajo-v3.16.1` | nube + caché propia del perfil (`entimotors_sync_mec_<id>`) |
+| **ENTIMOTORS Taller** | administrador y cajero con cuenta; miembros de la lista local `TEAM` si existe `config-local.js` | `entimotors-v3.17.0` | nube + caché `entimotors_sync` (sin nube: `entimotors_os_demo`) |
+| **ENTIMOTORS Mi Trabajo** | únicamente **mecánicos con cuenta activa** | `entimotors-mitrabajo-v3.17.0` | nube + caché propia del perfil (`entimotors_sync_mec_<id>`) |
 
 Se publican en **dos orígenes distintos** (la política de mismo origen del navegador es la que
 separa sus datos). `build-target.js` declara qué producto es cada copia y **lo decide el build,
@@ -378,9 +399,10 @@ No se toca `versionApp: "3.13.0"` de `armarRespaldoLocal313` (app.js): identific
 datos de la 3.13, no la versión de la app.
 
 El build de Mi Trabajo renombra solo `CACHE_NAME` a `entimotors-mitrabajo-vX.Y.Z`: no se edita a mano.
-`pruebas/multiusuario/01-pwa-3.16.1.test.mjs` comprueba la coherencia de todo esto (y `01-pwa-3.16.0`, `01-pwa-3.15.1`, `01-pwa-3.15.0`,
-`01-pwa-3.14.1`, `01-pwa-3.14.0` y `01-pwa-3.13.0` la de las versiones anteriores sobre su instantánea inmutable: el tag `v3.16.0`
-(`d991c05`), la 3.15.1 terminada (`746744c`), el tag `v3.15.0` (`f2a6598`), los commits `e807f65` y `effbfa1` y el tag `v3.13.0`).
+`pruebas/multiusuario/01-pwa-3.17.0.test.mjs` comprueba la coherencia de todo esto (y `01-pwa-3.16.1`, `01-pwa-3.16.0`, `01-pwa-3.15.1`,
+`01-pwa-3.15.0`, `01-pwa-3.14.1`, `01-pwa-3.14.0` y `01-pwa-3.13.0` la de las versiones anteriores sobre su instantánea inmutable: el tag
+`v3.16.1` (`faee512`), el tag `v3.16.0` (`d991c05`), la 3.15.1 terminada (`746744c`), el tag `v3.15.0` (`f2a6598`), los commits
+`e807f65` y `effbfa1` y el tag `v3.13.0`).
 
 ---
 

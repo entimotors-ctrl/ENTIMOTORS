@@ -1,4 +1,4 @@
-# Pruebas de SYNC (3.14.0 → 3.15.0)
+# Pruebas de SYNC (3.14.0 → 3.17.0)
 
 Todo corre contra un **Postgres local** (contenedor `entimotors-sync-pg`, 127.0.0.1:54432, misma imagen y versión que producción). **Nunca toca producción.**
 La contraseña `postgres` es la clave de desarrollo de la imagen: la base solo existe en esta máquina.
@@ -122,3 +122,20 @@ B8Y_CICLOS=4 B8Y_INTENTOS=8 node --experimental-websocket --test pruebas/sync/go
   OMITEN y lo dicen).
 - Regresión completa del Bloque 8: `ENTIMOTORS-3.15-bloque8/regresion/regresion-b8-final.sh` (levanta y vuelve a detener esos laboratorios;
   «0 pruebas» cuenta como FALLO).
+
+## 3.17.0 · Parte B · entradas sin PIN, reabrir orden cobrada, trabajos rápidos (`sync-17a-parte-b.sql`)
+
+```bash
+pruebas/sync/entorno-local.sh up                         # una vez (necesita Docker)
+pruebas/sync/correr-sql.sh 17a                           # 17a-entrada, 17a-reabrir, 17a-trabajos-rapidos + forward ×2, rollback se niega con
+                                                         # actividad de 17a, rollback limpio = esquema idéntico a la cadena 3.15, forward tras rollback
+node --test pruebas/sync/node/b17-parte-b.test.mjs       # constructores puros (entradaStock, reabrirOrden, trabajoRapido, confirmar/rechazar)
+node --test pruebas/sync/node/                           # todas las piezas puras (incluida la base local v2 de sync-db.js)
+SYNC_NAVEGADORES=chromium node --test --test-concurrency=1 pruebas/sync/browser/b17-parte-b-app-real.test.mjs   # app real + api-server real (PIN)
+~/.venvs/playwright/bin/python -I pruebas/ui-telefono/t10_entrada.py                                            # «＋ Entrada» en teléfono (390 px)
+```
+- La cadena de `fase17a` es la de `fase15e` + 15c 15d 15e 15f 15g (con los stubs `15c-realtime-stub.sql` y `15d-auth-stub.sql`) y después 17a.
+- `sync-17a-rollback.sql` se NIEGA (`SYNC-17A ROLLBACK STOP`) si hay entradas, órdenes reabiertas o trabajos rápidos, también con
+  `sync.forzar_rollback = si`: el dinero y el ledger no se borran. Una vez usada, 17a se queda; la vuelta atrás de los clientes es la build «3.16.2-vuelta».
+- `b17-parte-b-app-real` usa la pila con `17a-parte-b` en `FASES` (`lib/pila.mjs`) y levanta el api-server local (`reabrir_orden` en
+  `ACCIONES_CON_PIN` de `api-server/src/lib/pin.ts`). Una suite de navegador a la vez.

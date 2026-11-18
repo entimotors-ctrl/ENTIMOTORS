@@ -24,7 +24,7 @@ const SUITES_TODAS = ["app", "mt", "mut", "pwa-taller", "pwa-mt", "upg-taller", 
 /* 3.15.1 · la release ANTERIOR publicada: el «antes» de la prueba de actualización (upg-taller / upg-mt). Es lo que tienen hoy los
    dispositivos; al publicar una release, esta constante pasa a apuntar a ella. Sustituye a las suites fijas 3.12.2 → 3.13.0 (pwa-upg) y
    3.14.0 → 3.14.1 (upg-3141-*), escritas para esas releases. */
-const RELEASE_ANTERIOR = { version: "3.16.0", commit: "d991c05e61d0553c8304529d0a8265796c5a8d48" };   // 3.16.1: lo publicado hoy es 3.16.0 (tag v3.16.0)
+const RELEASE_ANTERIOR = { version: "3.16.1", commit: "faee512a4ef639976d87a7db4f5c345f4e2e6f6d" };   // 3.17.0: lo publicado hoy es 3.16.1 (tag v3.16.1)
 const suites = arg("suite", SUITES_TODAS.join(",")).split(",").filter(Boolean);
 const quePedido = arg("navegador", "todos");
 const PLAZO_MS = { app: 240000, mt: 120000, mut: 150000, "pwa-taller": 90000, "pwa-mt": 90000, "upg-taller": 150000, "upg-mt": 150000 };

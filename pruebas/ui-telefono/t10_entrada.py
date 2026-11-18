@@ -1,6 +1,7 @@
 """Cambio 8 · «＋ Entrada»: sumar mercancía a un repuesto que ya existe sin pedir motivo (copia SIN NUBE, teléfono de 390 px).
 
-El modo nube se prueba simulando finanzasNube y accionAutorizada: aquí se prueba qué manda la pantalla, no el servidor.
+El modo nube se prueba simulando finanzasNube y la cola (syncFin.ejecutar): aquí se prueba qué manda la pantalla, no el servidor.
+3.17.0: en la nube la entrada ya no pide el PIN (registrar_entrada_stock por la cola, también sin señal).
   ~/.venvs/playwright/bin/python -I pruebas/ui-telefono/t10_entrada.py
 """
 import os, sys, shutil
@@ -81,16 +82,27 @@ try:
         comprobar(len(pg.evaluate("async () => DB.getAll('inventario')")) == antes, "no se creó un duplicado")
         pg.click("#btnCancelarEntrada"); pg.wait_for_timeout(300)
 
-        # 5 · modo nube simulado: viaja como ajuste con motivo automático, sin pedirlo; la cantidad en Editar no se escribe
-        pg.evaluate("""() => { window.__acciones = [];
+        # 5 · modo nube simulado (3.17.0): la entrada va por la cola como registrar_entrada_stock, SIN PIN (accionAutorizada no se usa)
+        #     ni motivo; sin señal queda pendiente y lo dice. syncFin usa el constructor REAL de sync-finanzas.js; solo `ejecutar` es falso.
+        pg.evaluate("""async (id) => { window.__acciones = []; window.__ops = [];
+          const r = await DB.get('inventario', id); await DB.save('inventario', { ...r, uid: '11111111-2222-4333-8444-555555555555' });
           window.finanzasNube = () => true;
-          window.accionAutorizada = async (fn, datos) => { window.__acciones.push(datos); return true; }; }""")
+          window.accionAutorizada = async (fn, datos) => { window.__acciones.push(datos); return true; };
+          window.bajarNube = async () => {};
+          syncBd = { deviceId: async () => 'disp-prueba' };
+          syncFin = { construir: SyncFinanzas.construir({ uuid: () => '99999999-8888-4777-8666-555555555555' }),
+            ejecutar: async (op) => { window.__ops.push(op); return { estado: 'pendiente' }; }, descartarRechazo: async () => {} }; }""", r["id"])
         pg.locator(f'#inventarioBody tr[data-id="{r["id"]}"] .btn-entrada').click(); pg.wait_for_timeout(400)
         pg.click("#btnEntradaMas"); pg.click("#btnGuardarEntrada"); pg.wait_for_timeout(900)
-        acc = pg.evaluate("window.__acciones")
+        acc, ops = pg.evaluate("window.__acciones"), pg.evaluate("window.__ops")
         comprobar(not prompt_abierto(pg), "nube: no pide motivo")
-        comprobar(len(acc) == 1 and acc[0].get("delta") == 2 and acc[0].get("motivo", "").startswith("Entrada de mercancía") and "conteo" not in acc[0],
-                  f"nube: manda delta +2 con motivo automático ({acc})")
+        comprobar(acc == [], f"nube: no pide el PIN del propietario ({acc})")
+        comprobar(len(ops) == 1 and ops[0]["rpc"] == "registrar_entrada_stock" and ops[0]["params"]["p_cantidad"] == 2
+                  and ops[0]["params"]["p_inventario_id"] == "11111111-2222-4333-8444-555555555555",
+                  f"nube: manda registrar_entrada_stock con +2 ({ops})")
+        comprobar(pg.evaluate(LEER, ACEITE)["cantidad"] == 32, "nube: la cantidad local no se suma a mano (la pone la nube)")
+        comprobar("cuando vuelva la señal" in pg.inner_text("body"), "nube sin señal: avisa que se sube cuando vuelva la señal")
+        comprobar(pg.locator("#modalEntrada.active").count() == 0, "nube: la ventana se cierra con la entrada en cola")
         pg.evaluate(f"openRepuestoDetalle({r['id']})"); pg.wait_for_timeout(400)
         pg.click("#btnEditarRepuesto"); pg.wait_for_timeout(400)
         comprobar(pg.evaluate("document.getElementById('repuestoCantidad').readOnly"), "nube: en Editar la cantidad no se escribe")

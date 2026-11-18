@@ -11,24 +11,27 @@ import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { RAIZ } from "./helpers/entorno.mjs";
 import { raiz3160 } from "./helpers/congelado-3.16.0.mjs";
+// 3.17.0: el árbol de trabajo ya cambia a propósito → este freeze se comprueba contra el release PUBLICADO 3.16.1 (commit faee512, git archive y
+// git ls-tree, solo lectura). Las aserciones no cambian: solo de DÓNDE se leen los archivos. El manifest de 3.17.0 está en 26g.
+import { raiz3161, archivosDe3161, COMMIT_3161 } from "./helpers/congelado-3.16.1.mjs";
+const R = raiz3161();
 
 const F = "pruebas/multiusuario/release-3.16.1-manifest.json";
 const VERIF = path.join(RAIZ, "pruebas/multiusuario/verificar-backend-manifest.mjs");
-const M = JSON.parse(fs.readFileSync(path.join(RAIZ, F), "utf8"));
+const M = JSON.parse(fs.readFileSync(path.join(R, F), "utf8"));
 const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
-const git = (...a) => spawnSync("git", ["-C", RAIZ, ...a], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
-// lo que el repositorio lleva o llevará (rastreado + nuevo sin ignorar): antes y después del commit da la misma lista
-const delRepo = (prefijo) => [...new Set([...git("ls-files", prefijo), ...git("ls-files", "--others", "--exclude-standard", prefijo)])].filter((p) => fs.existsSync(path.join(RAIZ, p))).sort();
+// lo que el release PUBLICADO lleva (git ls-tree del commit faee512)
+const delRepo = (prefijo) => archivosDe3161(prefijo).sort();
 const BASE = "d991c05e61d0553c8304529d0a8265796c5a8d48";
 
 describe("release 3.16.1 · manifest cerrado de la fuente (frontend, documentación y pruebas de release)", () => {
   test("MATCH: cada archivo listado existe con su SHA-256 y su tamaño", () => {
-    const r = spawnSync(process.execPath, [VERIF, "--raiz", RAIZ, "--manifest", F], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, [VERIF, "--raiz", R, "--manifest", F], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stdout); assert.match(r.stdout, /^MATCH \d+ archivos/m);
   });
   test("formato, versión, commit base (d991c05 = v3.16.0, lo publicado) y matriz de versiones = lo que dice el código", () => {
     assert.equal(M.format, "entimotors-release-freeze/1"); assert.equal(M.version, "3.16.1"); assert.equal(M.base_commit, BASE);
-    const app = fs.readFileSync(path.join(RAIZ, "taller-demo/app.js"), "utf8"), sw = fs.readFileSync(path.join(RAIZ, "taller-demo/sw.js"), "utf8"), idx = fs.readFileSync(path.join(RAIZ, "taller-demo/index.html"), "utf8");
+    const app = fs.readFileSync(path.join(R, "taller-demo/app.js"), "utf8"), sw = fs.readFileSync(path.join(R, "taller-demo/sw.js"), "utf8"), idx = fs.readFileSync(path.join(R, "taller-demo/index.html"), "utf8");
     assert.equal(M.version_matrix.VERSION_APP, /const VERSION_APP = "([^"]+)"/.exec(app)[1]);
     assert.equal(M.version_matrix.CACHE_NAME, /const CACHE_NAME = "([^"]+)"/.exec(sw)[1]);
     assert.equal(M.version_matrix.index_html_query_v, (idx.match(/<script src="[^"?]+\?v=3\.16\.1"/g) || []).length);
@@ -48,11 +51,11 @@ describe("release 3.16.1 · manifest cerrado de la fuente (frontend, documentaci
     const cambian = M.runtime_files.filter((e) => sha(path.join(base, e.path)) !== e.sha256).map((e) => e.path.replace("taller-demo/", ""));
     assert.deepEqual(cambian.sort(), ["app.js", "index.html", "panel-tecnico.html", "sw.js"]);
     const db = (p) => fs.readdirSync(path.join(p, "taller-demo/supabase/sync")).sort();
-    assert.deepEqual(db(RAIZ), db(base), "3.16.1 no añade ni quita migraciones");
-    assert.equal(spawnSync("git", ["-C", RAIZ, "diff", "--quiet", "f2a659870d1a485551cedc601b07490e804faed4", "--", "api-server", "taller-demo/supabase"]).status, 0, "3.16.1 no toca api-server/ ni la base de 3.15.0");
+    assert.deepEqual(db(R), db(base), "3.16.1 no añade ni quita migraciones");
+    assert.equal(spawnSync("git", ["-C", RAIZ, "diff", "--quiet", "f2a659870d1a485551cedc601b07490e804faed4", COMMIT_3161, "--", "api-server", "taller-demo/supabase"]).status, 0, "3.16.1 no toca api-server/ ni la base de 3.15.0");
   });
   test("la lista del Taller es la del build y no publica nada técnico", () => {
-    const build = fs.readFileSync(path.join(RAIZ, "taller-demo/hacer-build-taller.sh"), "utf8");
+    const build = fs.readFileSync(path.join(R, "taller-demo/hacer-build-taller.sh"), "utf8");
     const lista = /^PUBLICAR=\(([\s\S]*?)\)/m.exec(build)[1].split(/\s+/).filter((x) => /\.(html|json|js|png)$/.test(x)).sort();
     assert.deepEqual(M.publicacion.taller_lista, lista); assert.equal(lista.length, 29);
     for (const f of ["fotos-avance.js", "mensajes-fijos.js"]) assert.ok(lista.includes(f), f);
@@ -63,7 +66,7 @@ describe("release 3.16.1 · manifest cerrado de la fuente (frontend, documentaci
     for (const f of ["pruebas/multiusuario/01-pwa-3.16.1.test.mjs", "pruebas/multiusuario/16g-alcance-3.16.1.test.mjs", "pruebas/multiusuario/26f-manifest-3.16.1.test.mjs",
       "pruebas/multiusuario/helpers/usar-3160.mjs", "pruebas/multiusuario/helpers/congelado-3.16.0.mjs",
       "pruebas/ui-telefono/t11_presupuesto.py", "pruebas/ui-telefono/t12_finanzas.py"]) assert.ok(t.includes(f), f);
-    for (const f of t) assert.ok(fs.existsSync(path.join(RAIZ, f)), f);
+    for (const f of t) assert.ok(fs.existsSync(path.join(R, f)), f);
   });
   test("estado real y alcance limpio: los pendientes de 3.15.0 siguen declarados; nada de laboratorio, respaldos ni privados; sin secretos", () => {
     assert.ok(M.pendiente_conocido.some((x) => /^PHONE_RESCUE: DEFERRED/.test(x))); assert.ok(M.pendiente_conocido.some((x) => /protección TEMPORAL/.test(x)));
