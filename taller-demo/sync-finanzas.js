@@ -333,6 +333,19 @@
     return { ejecutar: ejecutar, descartarRechazo: descartarRechazo, conAutorizacion: conAutorizacion, construir: construir(nuevoUuid) };
   }
 
+  /* 3.17 (Parte B): mecánico de una venta del TPV armada con «Cobrar servicio». Cada renglón de servicio (sin inventario) puede traer
+     {mecanico: {id, nombre}}; los productos del inventario no cuentan. Regla única: la venta va a nombre del mecánico solo si TODOS los
+     servicios del carrito tienen el MISMO; si hay mezcla (otro mecánico o alguno «Sin mecánico») va sin mecánico y `mezcla` lo dice. */
+  function mecanicoDeVenta(lineas) {
+    var servicios = (lineas || []).filter(function (it) { return it && !it.inventarioId; });
+    if (!servicios.length) return { mecanico: null, mezcla: false };
+    var ids = {}, n = 0;
+    servicios.forEach(function (it) { var k = (it.mecanico && it.mecanico.id) || ""; if (!(k in ids)) { ids[k] = true; n++; } });
+    var m = servicios[0].mecanico;
+    if (n === 1 && m && m.id) return { mecanico: { id: m.id, nombre: m.nombre || "" }, mezcla: false };
+    return { mecanico: null, mezcla: n > 1 };
+  }
+
   global.SyncFinanzas = { crear: crear, construir: function (o) { return construir(uuidPor(o)); }, r2: r2, SIN_CONEXION_PIN: SIN_CONEXION_PIN,
-    TIPOS_RENGLON: TIPOS, precioValido: precioValido };
+    TIPOS_RENGLON: TIPOS, precioValido: precioValido, mecanicoDeVenta: mecanicoDeVenta };
 })(typeof window !== "undefined" ? window : this);

@@ -1071,6 +1071,7 @@
   .pos-prod .pr { font-family: 'Teko', sans-serif; font-size: 1.1rem; color: var(--red); }
   .pos-prod .st { font-size: 0.7rem; color: var(--text-faint); }
   .entrada-pend { display: inline-block; font-size: 0.72rem; font-weight: 600; color: var(--amber); background: var(--amber-soft); border-radius: 999px; padding: 0.05rem 0.45rem; white-space: nowrap; }
+  .pos-cart-mec { font-size: 0.72rem; color: var(--text-faint); }
   .pos-cart-item { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
   .pos-cart-item .nom { flex: 1; font-size: 0.82rem; }
   .pos-qty { display: flex; align-items: center; gap: 0.3rem; }
@@ -2322,7 +2323,7 @@
       <div id="servicioPOSMecanicoBox" style="display:none;">
         <label for="servicioPOSMecanico">Mecánico</label>
         <select id="servicioPOSMecanico"><option value="">Sin mecánico</option></select>
-        <p class="hint" style="margin-top:-0.5rem;">Quién hizo el trabajo: con «Cobrar ahora» cuenta en su resumen de trabajos.</p>
+        <p class="hint" style="margin-top:-0.5rem;">Quién hizo el trabajo: cuenta en su resumen de trabajos, al cobrar ahora o desde el carrito.</p>
       </div>
       <label>Método de pago</label>
       <select id="servicioPOSMetodo">
@@ -2338,6 +2339,7 @@
     </div>
 
     <div id="servicioPOSCreditoBox" style="display:none;">
+      <p class="hint" id="servicioPOSMecanicoCreditoHint" style="display:none;">En crédito no se registra el mecánico.</p>
       <label>¿Abonó algo ahora? (L.)</label>
       <input type="number" id="servicioPOSAbono" min="0" step="0.01" placeholder="0.00">
       <div id="servicioPOSAbonoMetodoBox" style="display:none;">

@@ -573,6 +573,31 @@ const cobrarServicio = (d, { nombre, precio, mecanico }) => d.eval(async (a) => 
   return { visible, opciones, elegido, cerrado: !document.getElementById("modalServicioPOS").classList.contains("active"), toasts: window.__toasts.slice() };
 }, { nombre, precio, mecanico }, { plazoMs: 40000 });
 
+/* «Cobrar servicio» → «Agregar al carrito» (contado) con el mecánico elegido; devuelve lo que muestra el carrito. */
+const agregarServicio = (d, { nombre, precio, mecanico }) => d.eval(async (a) => {
+  window.__toasts = [];
+  if (!document.getElementById("view-pos").classList.contains("active")) { showView("pos"); await new Promise((r) => setTimeout(r, 300)); }
+  document.getElementById("btnAgregarServicioPOS").click();
+  const sel = document.getElementById("servicioPOSMecanico");
+  for (let i = 0; i < 50 && sel.options.length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+  document.getElementById("servicioPOSNombre").value = a.nombre; document.getElementById("servicioPOSCantidad").value = "1";
+  document.getElementById("servicioPOSPrecio").value = String(a.precio);
+  if (a.mecanico) sel.value = [...sel.options].find((o) => o.textContent === a.mecanico).value;
+  document.getElementById("btnGuardarServicioPOS").click();
+  for (let i = 0; i < 50 && document.getElementById("modalServicioPOS").classList.contains("active"); i++) await new Promise((r) => setTimeout(r, 100));
+  const t = (e) => (e ? e.textContent.replace(/\s+/g, " ").trim() : null);
+  return { lineas: [...document.querySelectorAll("#posCarrito .pos-cart-item .nom")].map(t), aviso: t(document.querySelector("#posCarrito [data-carrito-mecanico-aviso]")),
+    toasts: window.__toasts.slice() };
+}, { nombre, precio, mecanico }, { plazoMs: 20000 });
+/* El botón «Cobrar» del carrito (contado, efectivo). */
+const cobrarCarrito = (d, efectivo) => d.eval(async (ef) => {
+  window.__toasts = []; window.abrirVentanaImpresion = () => null; window.imprimirTicketPOS = () => {};
+  document.getElementById("posMetodo").value = "efectivo"; document.getElementById("posEfectivoRecibido").value = String(ef);
+  document.getElementById("btnCobrar").click();
+  for (let i = 0; i < 200 && !window.__toasts.some((t) => /registrada|No se pudo/.test(t)); i++) await new Promise((r) => setTimeout(r, 100));
+  return window.__toasts.slice();
+}, efectivo, { plazoMs: 40000 });
+
 for (const nav of NAVS) {
   describe(`3.17 · Parte B · Finanzas · trabajos rápidos de los mecánicos · ${nav}`, () => {
     const abiertos = [];
@@ -712,6 +737,40 @@ for (const nav of NAVS) {
           filas: document.querySelectorAll("#finTrabajosPorConfirmar [data-recibi]").length, puede: puedeDecidirTrabajos() };
       });
       assert.deepEqual(r, { box: "none", boxRes: "none", filas: 0, puede: false });
+    });
+
+    test("«Agregar al carrito» conserva el mecánico y el «Cobrar» del carrito lo manda; con mecánicos distintos lo avisa y va sin mecánico; al crédito el selector se oculta con su aviso", async () => {
+      pila.limpiar();
+      const d = await abrirD("admin");
+      const v1 = await agregarServicio(d, { nombre: "Ajuste de frenos", precio: 120, mecanico: "Mec Uno" });
+      assert.deepEqual(v1.lineas, ["Ajuste de frenos · Mec Uno"]);
+      assert.equal(v1.aviso, "Esta venta cuenta para Mec Uno en «Trabajos rápidos por mecánico».");
+      const c1 = await cobrarCarrito(d, 120);
+      assert.ok(c1.some((t) => /^Venta #\d+ registrada/.test(t)), JSON.stringify(c1));
+      assert.equal(uno(`select mecanico_id || '|' || mecanico from public.ventas where total = 120`), `${PERFILES.mecanico}|Mec Uno`, "el carrito ya no lo pierde");
+
+      await agregarServicio(d, { nombre: "Lavado", precio: 30, mecanico: "Mec Uno" });
+      const v2 = await agregarServicio(d, { nombre: "Luces", precio: 40, mecanico: "Mec Dos" });
+      assert.deepEqual(v2.lineas, ["Lavado · Mec Uno", "Luces · Mec Dos"]);
+      assert.equal(v2.aviso, "Los servicios tienen mecánicos distintos: la venta queda sin mecánico. Cóbralos por separado para que cuenten a cada uno.");
+      assert.ok(v2.toasts.some((t) => /mecánicos distintos/.test(t)), JSON.stringify(v2.toasts));
+      const c2 = await cobrarCarrito(d, 70);
+      assert.ok(c2.some((t) => /^Venta #\d+ registrada/.test(t)), JSON.stringify(c2));
+      assert.equal(uno(`select mecanico_id from public.ventas where total = 70`), PERFILES.admin, "mezcla → a nombre de quien cobra");
+
+      const cr = await d.eval(async () => {
+        document.getElementById("btnAgregarServicioPOS").click();
+        await new Promise((r) => setTimeout(r, 300));
+        const vis = (id) => { const e = document.getElementById(id); return !!e && e.offsetParent !== null; };
+        const contado = { selector: vis("servicioPOSMecanico"), hint: vis("servicioPOSMecanicoCreditoHint") };
+        document.querySelector('#servicioPOSTipoCobro [data-tipo="credito"]').click();
+        const credito = { selector: vis("servicioPOSMecanico"), hint: vis("servicioPOSMecanicoCreditoHint"),
+          texto: document.getElementById("servicioPOSMecanicoCreditoHint").textContent.trim(), elegido: mecanicoElegidoServicioPOS() };
+        document.getElementById("btnCancelarServicioPOS").click();
+        return { contado, credito };
+      });
+      assert.deepEqual(cr, { contado: { selector: true, hint: false }, credito: { selector: false, hint: true, texto: "En crédito no se registra el mecánico.", elegido: null } });
+      assert.equal(uno(`select public.verificar_invariantes()::text || '|' || public.finanzas_invariantes()::text`), "[]|[]");
     });
   });
 }

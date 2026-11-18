@@ -7276,7 +7276,7 @@ function renderPosCarrito() {
   } else {
     el.innerHTML = posCarrito.map((it, i) => `
       <div class="pos-cart-item">
-        <span class="nom">${esc(it.nombre)}</span>
+        <span class="nom">${esc(it.nombre)}${!it.inventarioId && it.mecanico?.id && finanzasNube() ? `<span class="pos-cart-mec" data-carrito-mecanico> · ${esc(it.mecanico.nombre || "Mecánico")}</span>` : ""}</span>
         <div class="pos-qty">
           <button type="button" data-menos="${i}" aria-label="Restar cantidad">−</button>
           <span>${it.cantidad}</span>
@@ -7300,6 +7300,8 @@ function renderPosCarrito() {
     }));
   }
 
+  const aviso = avisoMecanicoCarritoPOS();
+  if (aviso) el.insertAdjacentHTML("beforeend", `<p class="hint" data-carrito-mecanico-aviso style="margin:0.5rem 0 0;">${esc(aviso)}</p>`);
   const total = posCarrito.reduce((s, it) => s + it.cantidad * it.precio, 0);
   document.getElementById("posTotal").textContent = money(total);
   actualizarCambioPOS();
@@ -7349,11 +7351,13 @@ async function mecanicosParaCobro() {
   for (const t of await trabajosRapidosLocales()) if (t.mecanicoUid && !vistos.has(t.mecanicoUid)) vistos.set(t.mecanicoUid, t.mecanicoNombre || "Mecánico");
   return [...vistos].map(([id, nombre]) => ({ id, nombre })).sort((a, b) => a.nombre.localeCompare(b.nombre));
 }
+function mecanicoCobroDisponible() { return finanzasNube() && (esAdmin() || esCajero()); }
 async function poblarMecanicoServicioPOS() {
   const box = document.getElementById("servicioPOSMecanicoBox"), sel = document.getElementById("servicioPOSMecanico");
   sel.innerHTML = `<option value="">Sin mecánico</option>`;
   sel.value = "";
-  box.style.display = finanzasNube() && (esAdmin() || esCajero()) ? "" : "none";
+  box.style.display = mecanicoCobroDisponible() ? "" : "none";
+  document.getElementById("servicioPOSMecanicoCreditoHint").style.display = mecanicoCobroDisponible() ? "" : "none";
   if (box.style.display === "none") return;
   let lista = [];
   try { lista = await mecanicosParaCobro(); } catch (e) { /* sin lista: queda «Sin mecánico» */ }
@@ -7363,8 +7367,23 @@ async function poblarMecanicoServicioPOS() {
 }
 function mecanicoElegidoServicioPOS() {
   const sel = document.getElementById("servicioPOSMecanico");
-  if (!finanzasNube() || !sel.value) return null;
+  // al crédito no se registra el mecánico (registrar_credito no lo recibe): el selector ni se ve
+  if (!finanzasNube() || servicioPOSTipo === "credito" || !sel.value) return null;
   return { id: sel.value, nombre: sel.options[sel.selectedIndex]?.textContent || "" };
+}
+/* El carrito puede mezclar renglones: la venta lleva mecánico solo si todos sus servicios tienen el mismo (SyncFinanzas.mecanicoDeVenta). */
+function mecanicoDelCarritoPOS() {
+  if (!finanzasNube() || !window.SyncFinanzas) return { mecanico: null, mezcla: false };
+  return SyncFinanzas.mecanicoDeVenta(posCarrito);
+}
+function avisoMecanicoCarritoPOS() {
+  if (!finanzasNube()) return "";
+  const conMecanico = posCarrito.some((it) => !it.inventarioId && it.mecanico?.id);
+  if (!conMecanico) return "";
+  if (posTipoCobro === "credito") return "En crédito no se registra el mecánico.";
+  const { mecanico, mezcla } = mecanicoDelCarritoPOS();
+  if (mecanico) return `Esta venta cuenta para ${mecanico.nombre || "el mecánico"} en «Trabajos rápidos por mecánico».`;
+  return mezcla ? "Los servicios tienen mecánicos distintos: la venta queda sin mecánico. Cóbralos por separado para que cuenten a cada uno." : "";
 }
 
 document.getElementById("btnAgregarServicioPOS").addEventListener("click", abrirModalServicioPOS);
@@ -7443,12 +7462,14 @@ function validarServicioPOS() {
 alHacerClicUnaVez(document.getElementById("btnGuardarServicioPOS"), async () => {
   const item = validarServicioPOS();
   if (!item) return;
-  // inventarioId: null → registrarVentaRapida lo trata como ítem manual sin tocar stock
-  posCarrito.push({ inventarioId: null, ...item });
+  // inventarioId: null → registrarVentaRapida lo trata como ítem manual sin tocar stock; el mecánico elegido viaja con el renglón
+  const mecanico = mecanicoElegidoServicioPOS();
+  posCarrito.push({ inventarioId: null, ...item, ...(mecanico ? { mecanico } : {}) });
   tomarClienteDelModalServicio();
   cerrarModalServicioPOS();
   renderPosCarrito();
   toast(`"${item.nombre}" agregado al carrito`);
+  if (mecanicoDelCarritoPOS().mezcla) toast("Ojo: los servicios del carrito tienen mecánicos distintos, la venta queda sin mecánico", "off");
 });
 
 alHacerClicUnaVez(document.getElementById("btnCobrarServicioPOS"), async () => {
@@ -7475,9 +7496,11 @@ alHacerClicUnaVez(document.getElementById("btnCobrarServicioPOS"), async () => {
   const efectivoRecibido = Number(document.getElementById("servicioPOSEfectivoRecibido").value) || 0;
   const totalConServicio = posCarrito.reduce((s, it) => s + it.cantidad * it.precio, 0) + item.cantidad * item.precio;
   if (metodoPago === "efectivo" && efectivoRecibido < totalConServicio) { toast("El efectivo recibido es menor que el total", "off"); return; }
-  posCarrito.push({ inventarioId: null, ...item });
+  const mecanico = mecanicoElegidoServicioPOS();
+  posCarrito.push({ inventarioId: null, ...item, ...(mecanico ? { mecanico } : {}) });
   tomarClienteDelModalServicio();
-  const ok = await cobrarVentaPOS(metodoPago, efectivoRecibido, mecanicoElegidoServicioPOS());
+  // la misma regla que el botón «Cobrar» del carrito: si otro servicio del carrito es de otro mecánico, la venta va sin mecánico
+  const ok = await cobrarVentaPOS(metodoPago, efectivoRecibido, mecanicoDelCarritoPOS().mecanico);
   if (ok) cerrarModalServicioPOS();
 });
 
@@ -7508,6 +7531,7 @@ document.getElementById("posTipoCobro").querySelectorAll(".seg-opt").forEach(btn
     posTipoCobro = btn.dataset.tipo;
     document.getElementById("posTipoCobro").querySelectorAll(".seg-opt").forEach(b => b.classList.toggle("active", b === btn));
     aplicarTipoCobroPOS();
+    renderPosCarrito();   // el aviso del mecánico cambia entre contado y crédito
   });
 });
 document.getElementById("posAbonoInicial").addEventListener("input", actualizarCajaCreditoPOS);
@@ -7633,7 +7657,7 @@ alHacerClicUnaVez(document.getElementById("btnCobrar"), async () => {
   if (posTipoCobro === "credito") { await cobrarCreditoPOS(); return; }
   const metodoPago = document.getElementById("posMetodo").value;
   const efectivoRecibido = Number(document.getElementById("posEfectivoRecibido").value) || 0;
-  await cobrarVentaPOS(metodoPago, efectivoRecibido);
+  await cobrarVentaPOS(metodoPago, efectivoRecibido, mecanicoDelCarritoPOS().mecanico);
 });
 
 let ultimoTicket = null; // { id, venta } — para el botón "Reimprimir último ticket"

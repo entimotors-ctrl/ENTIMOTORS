@@ -144,4 +144,22 @@ describe("3.17 PARTE B · Taller · confirmar o rechazar trabajos rápidos y mec
       assert.ok("p_mecanico_id" in p); assert.equal(p.p_mecanico_id, null);
     }
   });
+  test("carrito del TPV: la venta va al mecánico solo si TODOS los servicios tienen el mismo (los productos no cuentan) y llega a p_mecanico_id", () => {
+    const M = ctx.SyncFinanzas.mecanicoDeVenta;
+    const uno = { id: "mec-1", nombre: "Mec Uno" }, dos = { id: "mec-2", nombre: "Mec Dos" };
+    const srv = (mecanico) => ({ inventarioId: null, nombre: "Servicio", cantidad: 1, precio: 100, ...(mecanico ? { mecanico } : {}) });
+    const prod = { inventarioId: 7, inventarioUid: INV, nombre: "Filtro", cantidad: 1, precio: 50 };
+    const plano = (x) => JSON.parse(JSON.stringify(x));
+    assert.deepEqual(plano(M([])), { mecanico: null, mezcla: false });
+    assert.deepEqual(plano(M([prod])), { mecanico: null, mezcla: false }, "solo productos: sin mecánico");
+    assert.deepEqual(plano(M([srv(uno), prod, srv(uno)])), { mecanico: uno, mezcla: false });
+    assert.deepEqual(plano(M([srv(null)])), { mecanico: null, mezcla: false }, "«Sin mecánico»");
+    assert.deepEqual(plano(M([srv(uno), srv(dos)])), { mecanico: null, mezcla: true }, "dos mecánicos distintos");
+    assert.deepEqual(plano(M([srv(uno), srv(null)])), { mecanico: null, mezcla: true }, "uno con mecánico y otro sin");
+    // el camino del carrito: el resultado alimenta construir.venta → p_mecanico_id
+    const items = [srv(uno), prod];
+    assert.equal(K.venta({ items, metodoPago: "efectivo", efectivoRecibido: 150, mecanicoUid: M(items).mecanico?.id }).params.p_mecanico_id, "mec-1");
+    const mezcla = [srv(uno), srv(dos)];
+    assert.equal(K.venta({ items: mezcla, metodoPago: "efectivo", efectivoRecibido: 200, mecanicoUid: M(mezcla).mecanico?.id }).params.p_mecanico_id, null);
+  });
 });
