@@ -1,6 +1,6 @@
 -- ENTIMOTORS OS 3.17.0 · PARTE B · NO EJECUTADO EN PRODUCCIÓN
 -- NO EJECUTAR EN PRODUCCIÓN SIN AUTORIZACIÓN EXPLÍCITA. Requiere la cadena SYNC 1..10 + SEC-1C + 15a..15g. Idempotente.
--- Secciones: ENTRADA DE MERCANCÍA, REABRIR ORDEN COBRADA y las que añadan las tareas siguientes de la parte B.
+-- Secciones: ENTRADA DE MERCANCÍA, REABRIR ORDEN COBRADA y TRABAJOS RÁPIDOS.
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
 SET LOCAL lock_timeout = '5s';
@@ -209,6 +209,213 @@ $function$;
 REVOKE EXECUTE ON FUNCTION public.anular_orden(uuid,uuid,text,boolean,uuid,text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.anular_orden(uuid,uuid,text,boolean,uuid,text) TO authenticated, service_role;
 
+-- ═══ TRABAJOS RÁPIDOS ═══
+-- El mecánico anota en Mi Trabajo un trabajo cobrado al momento (sin orden): queda «por confirmar» y NO mueve dinero. El dueño o el cajero
+-- (puede_cobrar()) lo confirma — y SOLO entonces nace el dinero: una venta normal por registrar_venta_v2 (renglón sin inventario, a nombre
+-- del mecánico) con su ingreso de caja, reversable como cualquier venta — o lo rechaza con motivo (no se crea nada).
+-- La fila guarda mecanico_nombre: si la cuenta del mecánico se elimina (eliminar_usuario, 15d) el trabajo sigue visible y confirmable.
+-- Sin Realtime en 3.17.0 (ruling): baja con la descarga periódica. Lleva el sello de sincronización de SYNC-1 (updated_at, rev, …) porque
+-- la descarga incremental pagina por (updated_at, id) y compara rev.
+CREATE TABLE IF NOT EXISTS public.trabajos_rapidos (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  mecanico_id uuid REFERENCES public.perfiles (id) ON DELETE SET NULL,
+  mecanico_nombre text NOT NULL,
+  descripcion text NOT NULL CHECK (length(btrim(descripcion)) BETWEEN 3 AND 200),
+  precio numeric(12,2) NOT NULL CHECK (precio > 0),
+  metodo_pago text NOT NULL CHECK (metodo_pago IN ('efectivo','transferencia')),
+  placa text CHECK (placa IS NULL OR length(placa) <= 15),
+  estado text NOT NULL DEFAULT 'por_confirmar' CHECK (estado IN ('por_confirmar','confirmado','rechazado')),
+  venta_id uuid REFERENCES public.ventas (id),
+  decidido_por uuid REFERENCES public.perfiles (id) ON DELETE SET NULL,
+  decidido_en timestamptz,
+  rechazo_motivo text,
+  occurred_at timestamptz NOT NULL,
+  creado_en timestamptz NOT NULL DEFAULT clock_timestamp(),
+  dispositivo text,
+  op_id uuid UNIQUE,
+  -- sello de sincronización (mismo contrato que SYNC-1 / mensajes de 15c: lo escribe el servidor)
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  rev integer NOT NULL DEFAULT 1,
+  created_by uuid REFERENCES public.perfiles (id) ON DELETE SET NULL,
+  updated_by uuid REFERENCES public.perfiles (id) ON DELETE SET NULL,
+  last_op_id uuid,
+  -- coherencia del estado: confirmado ⇔ tiene venta; rechazado ⇔ tiene motivo; decidido ⇔ quién y cuándo
+  CONSTRAINT trabajos_rapidos_estado_coherente CHECK (
+    (estado = 'por_confirmar' AND venta_id IS NULL AND decidido_en IS NULL AND rechazo_motivo IS NULL)
+    OR (estado = 'confirmado' AND venta_id IS NOT NULL AND decidido_en IS NOT NULL AND rechazo_motivo IS NULL)
+    OR (estado = 'rechazado' AND venta_id IS NULL AND decidido_en IS NOT NULL AND rechazo_motivo IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_trabajos_rapidos_sync ON public.trabajos_rapidos (updated_at, id);
+CREATE INDEX IF NOT EXISTS idx_trabajos_rapidos_mecanico ON public.trabajos_rapidos (mecanico_id, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_trabajos_rapidos_por_confirmar ON public.trabajos_rapidos (occurred_at) WHERE estado = 'por_confirmar';
+CREATE UNIQUE INDEX IF NOT EXISTS trabajos_rapidos_una_venta ON public.trabajos_rapidos (venta_id) WHERE venta_id IS NOT NULL;
+
+ALTER TABLE public.trabajos_rapidos ENABLE ROW LEVEL SECURITY;
+-- solo lectura para todos: se escribe únicamente por las RPC (SECURITY DEFINER). Tampoco service_role escribe directo (como el dinero).
+REVOKE ALL ON public.trabajos_rapidos FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.trabajos_rapidos TO authenticated, service_role;
+DROP POLICY IF EXISTS trabajos_rapidos_lee ON public.trabajos_rapidos;
+-- el mecánico ACTIVO ve los suyos (como mensajes: un JWT vigente de una cuenta desactivada no lee nada); admin y cajero ven todos
+CREATE POLICY trabajos_rapidos_lee ON public.trabajos_rapidos AS PERMISSIVE FOR SELECT TO authenticated
+  USING ((mecanico_id = (SELECT auth.uid()) AND (SELECT public.es_mecanico_activo())) OR (SELECT public.ve_todo_el_taller()));
+
+-- guardia de SYNC-2: sin borrado físico; por UPDATE solo cambia la decisión, el sello y lo que la FK pone en NULL. Lo que dijo el
+-- mecánico (descripción, precio, método, placa, cuándo) no se reescribe nunca.
+DROP TRIGGER IF EXISTS sync_guardia_fila ON public.trabajos_rapidos;
+CREATE TRIGGER sync_guardia_fila BEFORE UPDATE OR DELETE ON public.trabajos_rapidos FOR EACH ROW
+  EXECUTE FUNCTION public.sync_guardia('campos', 'estado,venta_id,decidido_por,decidido_en,rechazo_motivo,mecanico_id,created_by,updated_at,rev,updated_by,last_op_id');
+DROP TRIGGER IF EXISTS sync_guardia_truncate ON public.trabajos_rapidos;
+CREATE TRIGGER sync_guardia_truncate BEFORE TRUNCATE ON public.trabajos_rapidos FOR EACH STATEMENT EXECUTE FUNCTION public.sync_guardia('sin_borrado');
+DROP TRIGGER IF EXISTS zz_sync_sello ON public.trabajos_rapidos;
+CREATE TRIGGER zz_sync_sello BEFORE INSERT OR UPDATE ON public.trabajos_rapidos FOR EACH ROW EXECUTE FUNCTION public.sync_sellar();
+
+CREATE OR REPLACE FUNCTION public.registrar_trabajo_rapido(p_op uuid, p_id uuid, p_descripcion text, p_precio numeric, p_metodo text,
+    p_placa text DEFAULT NULL, p_occurred_at timestamptz DEFAULT NULL, p_device text DEFAULT NULL)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
+AS $function$
+DECLARE v_prev jsonb; v_hash text; v_desc text; v_precio numeric; v_placa text; v_occ timestamptz; v_nombre text; v_res jsonb;
+BEGIN
+  IF NOT public.es_mecanico_activo() THEN RAISE EXCEPTION 'Solo un mecánico activo registra trabajos rápidos' USING ERRCODE = '42501'; END IF;
+  IF p_id IS NULL THEN RAISE EXCEPTION 'Falta el identificador del trabajo' USING ERRCODE = '22023'; END IF;
+  v_desc := btrim(p_descripcion);
+  IF COALESCE(length(v_desc), 0) NOT BETWEEN 3 AND 200 THEN RAISE EXCEPTION 'La descripción debe tener de 3 a 200 letras' USING ERRCODE = '22023'; END IF;
+  v_precio := round(p_precio, 2);
+  IF v_precio IS NULL OR v_precio <= 0 OR v_precio >= 10000000000 THEN RAISE EXCEPTION 'El precio debe ser mayor a cero' USING ERRCODE = '22023'; END IF;
+  IF p_metodo IS NULL OR p_metodo NOT IN ('efectivo', 'transferencia') THEN
+    RAISE EXCEPTION 'El método de pago debe ser efectivo o transferencia' USING ERRCODE = '22023';
+  END IF;
+  v_placa := NULLIF(upper(btrim(p_placa)), '');
+  IF length(v_placa) > 15 THEN RAISE EXCEPTION 'La placa admite hasta 15 caracteres' USING ERRCODE = '22023'; END IF;
+  v_hash := md5(jsonb_build_array(p_id, p_descripcion, p_precio, p_metodo, p_placa, p_occurred_at)::text);
+  v_prev := public.sync_op_iniciar(p_op, 'registrar_trabajo_rapido', v_hash);
+  IF v_prev IS NOT NULL THEN RETURN v_prev || jsonb_build_object('repetida', true); END IF;
+  IF EXISTS (SELECT 1 FROM public.trabajos_rapidos WHERE id = p_id) THEN
+    RAISE EXCEPTION 'Ese trabajo ya está registrado' USING ERRCODE = '23505';
+  END IF;
+  v_occ := LEAST(COALESCE(p_occurred_at, clock_timestamp()), clock_timestamp());
+  SELECT p.nombre INTO v_nombre FROM public.perfiles p WHERE p.id = auth.uid();
+  INSERT INTO public.trabajos_rapidos (id, mecanico_id, mecanico_nombre, descripcion, precio, metodo_pago, placa, occurred_at, dispositivo, op_id, last_op_id)
+  VALUES (p_id, auth.uid(), COALESCE(v_nombre, '—'), v_desc, v_precio, p_metodo, v_placa, v_occ, p_device, p_op, p_op);
+  PERFORM public.sync_auditar('trabajo-rapido', 'trabajos_rapidos', p_id::text,
+    v_desc || ' · L ' || trim_scale(v_precio)::text || ' · ' || p_metodo || COALESCE(' · ' || v_placa, ''), p_op, p_device);
+  v_res := jsonb_build_object('trabajo_id', p_id, 'estado', 'por_confirmar', 'repetida', false);
+  RETURN public.sync_op_guardar(p_op, 'registrar_trabajo_rapido', v_hash, p_device, v_res);
+END
+$function$;
+REVOKE EXECUTE ON FUNCTION public.registrar_trabajo_rapido(uuid,uuid,text,numeric,text,text,timestamptz,text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.registrar_trabajo_rapido(uuid,uuid,text,numeric,text,text,timestamptz,text) TO authenticated, service_role;
+
+-- Confirmar = cobrar: crea la venta (y su ingreso de caja) UNA sola vez por trabajo.
+--  · reintento del MISMO p_op: sync_op_iniciar devuelve el resultado guardado («repetida»); registrar_venta_v2 no se vuelve a llamar.
+--  · OTRO p_op sobre el mismo trabajo (otro teléfono, doble clic): el FOR UPDATE de la fila serializa; el segundo ve «confirmado» → 22000.
+--  · la venta usa un op DERIVADO (md5(p_op || ':venta')): si algo falla después, todo se deshace junto (una sola transacción).
+CREATE OR REPLACE FUNCTION public.confirmar_trabajo_rapido(p_op uuid, p_id uuid, p_device text DEFAULT NULL)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
+AS $function$
+DECLARE v_prev jsonb; v_hash text; t record; v_venta jsonb; v_venta_id uuid; v_res jsonb;
+BEGIN
+  IF NOT public.puede_cobrar() THEN RAISE EXCEPTION 'Este usuario no tiene permiso para confirmar trabajos rápidos' USING ERRCODE = '42501'; END IF;
+  v_hash := md5(jsonb_build_array(p_id)::text);
+  v_prev := public.sync_op_iniciar(p_op, 'confirmar_trabajo_rapido', v_hash);
+  IF v_prev IS NOT NULL THEN RETURN v_prev || jsonb_build_object('repetida', true); END IF;
+  SELECT * INTO t FROM public.trabajos_rapidos WHERE id = p_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'El trabajo no existe' USING ERRCODE = '23503'; END IF;
+  IF t.estado = 'confirmado' THEN RAISE EXCEPTION 'Este trabajo ya se confirmó' USING ERRCODE = '22000'; END IF;
+  IF t.estado = 'rechazado' THEN RAISE EXCEPTION 'Este trabajo se rechazó: no se puede confirmar' USING ERRCODE = '22000'; END IF;
+  -- sin mecánico (solo posible a mano: un perfil con trabajos no se borra) la venta quedaría a nombre de quien confirma: no se confirma
+  IF t.mecanico_id IS NULL THEN
+    RAISE EXCEPTION 'Este trabajo ya no tiene mecánico en el sistema: recházalo y cóbralo desde el punto de venta' USING ERRCODE = '22000';
+  END IF;
+  v_venta := public.registrar_venta_v2(md5(p_op::text || ':venta')::uuid, NULL, 'Trabajo rápido' || COALESCE(' · ' || t.placa, ''), t.metodo_pago, NULL,
+    jsonb_build_array(jsonb_build_object('item_id', gen_random_uuid(), 'inventario_id', NULL, 'nombre', t.descripcion, 'cantidad', 1, 'precio', t.precio)),
+    t.occurred_at, false, p_device, gen_random_uuid(), t.mecanico_id);
+  v_venta_id := (v_venta->>'venta_id')::uuid;
+  -- defensa: el op derivado no puede venir «repetido» (sería otra venta ya existente, no la de este trabajo)
+  IF COALESCE((v_venta->>'repetida')::boolean, false) OR v_venta_id IS NULL THEN
+    RAISE EXCEPTION 'No se pudo crear la venta del trabajo (operación repetida)' USING ERRCODE = '22000';
+  END IF;
+  UPDATE public.trabajos_rapidos SET estado = 'confirmado', venta_id = v_venta_id, decidido_por = auth.uid(), decidido_en = clock_timestamp(), last_op_id = p_op
+   WHERE id = p_id;
+  PERFORM public.sync_auditar('trabajo-rapido-confirmar', 'trabajos_rapidos', p_id::text,
+    t.descripcion || ' · L ' || trim_scale(t.precio)::text || ' · ' || t.metodo_pago || ' · de ' || t.mecanico_nombre || ' · venta ' || v_venta_id, p_op, p_device);
+  v_res := jsonb_build_object('trabajo_id', p_id, 'venta_id', v_venta_id, 'repetida', false);
+  RETURN public.sync_op_guardar(p_op, 'confirmar_trabajo_rapido', v_hash, p_device, v_res);
+END
+$function$;
+REVOKE EXECUTE ON FUNCTION public.confirmar_trabajo_rapido(uuid,uuid,text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.confirmar_trabajo_rapido(uuid,uuid,text) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.rechazar_trabajo_rapido(p_op uuid, p_id uuid, p_motivo text, p_device text DEFAULT NULL)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
+AS $function$
+DECLARE v_prev jsonb; v_hash text; t record; v_res jsonb;
+BEGIN
+  IF NOT public.puede_cobrar() THEN RAISE EXCEPTION 'Este usuario no tiene permiso para rechazar trabajos rápidos' USING ERRCODE = '42501'; END IF;
+  IF COALESCE(length(btrim(p_motivo)), 0) < 3 THEN RAISE EXCEPTION 'El motivo es obligatorio' USING ERRCODE = '22023'; END IF;
+  v_hash := md5(jsonb_build_array(p_id, p_motivo)::text);
+  v_prev := public.sync_op_iniciar(p_op, 'rechazar_trabajo_rapido', v_hash);
+  IF v_prev IS NOT NULL THEN RETURN v_prev || jsonb_build_object('repetida', true); END IF;
+  SELECT * INTO t FROM public.trabajos_rapidos WHERE id = p_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'El trabajo no existe' USING ERRCODE = '23503'; END IF;
+  IF t.estado = 'confirmado' THEN RAISE EXCEPTION 'Este trabajo ya se confirmó' USING ERRCODE = '22000'; END IF;
+  IF t.estado = 'rechazado' THEN RAISE EXCEPTION 'Este trabajo ya se rechazó' USING ERRCODE = '22000'; END IF;
+  UPDATE public.trabajos_rapidos SET estado = 'rechazado', rechazo_motivo = btrim(p_motivo), decidido_por = auth.uid(), decidido_en = clock_timestamp(), last_op_id = p_op
+   WHERE id = p_id;
+  PERFORM public.sync_auditar('trabajo-rapido-rechazar', 'trabajos_rapidos', p_id::text,
+    t.descripcion || ' · L ' || trim_scale(t.precio)::text || ' · de ' || t.mecanico_nombre || ' · motivo: ' || btrim(p_motivo), p_op, p_device);
+  v_res := jsonb_build_object('trabajo_id', p_id, 'repetida', false);
+  RETURN public.sync_op_guardar(p_op, 'rechazar_trabajo_rapido', v_hash, p_device, v_res);
+END
+$function$;
+REVOKE EXECUTE ON FUNCTION public.rechazar_trabajo_rapido(uuid,uuid,text,text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.rechazar_trabajo_rapido(uuid,uuid,text,text) TO authenticated, service_role;
+
+-- Resumen por mecánico de un rango de días del negocio (America/Tegucigalpa, mismo criterio que finanzas_resumen: los límites de cada día
+-- se convierten a instantes y se compara COALESCE(occurred_at, creado_en)).
+--  · trabajos / total: renglones SIN inventario (mano de obra, servicio, trabajo rápido) de ventas NO anuladas cuyo mecanico_id es una
+--    cuenta de rol mecánico (también eliminada). Cuenta igual el trabajo rápido confirmado y el «Cobrar servicio» del TPV con mecánico;
+--    una venta que el cajero hace sin elegir mecánico queda a su nombre (registrar_venta_v2) y no es de ningún mecánico.
+--  · por_confirmar / por_confirmar_total: trabajos rápidos aún por confirmar, ocurridos en el rango.
+CREATE OR REPLACE FUNCTION public.trabajos_rapidos_resumen(p_desde date, p_hasta date)
+ RETURNS TABLE (mecanico_id uuid, mecanico text, trabajos integer, total numeric, por_confirmar integer, por_confirmar_total numeric)
+ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public'
+AS $function$
+DECLARE
+  z CONSTANT text := 'America/Tegucigalpa';
+  v_hoy date := (clock_timestamp() AT TIME ZONE 'America/Tegucigalpa')::date;
+  v_desde date; v_hasta date; i_r timestamptz; f_r timestamptz;
+BEGIN
+  IF auth.uid() IS NOT NULL AND NOT public.ve_todo_el_taller() THEN
+    RAISE EXCEPTION 'Solo el administrador o el cajero ven el resumen de trabajos' USING ERRCODE = '42501';
+  END IF;
+  v_desde := COALESCE(p_desde, v_hoy);
+  v_hasta := COALESCE(p_hasta, v_hoy);
+  IF v_hasta < v_desde THEN RAISE EXCEPTION 'El rango está al revés' USING ERRCODE = '22023'; END IF;
+  IF v_hasta - v_desde > 3660 THEN RAISE EXCEPTION 'Rango demasiado largo (máximo 10 años)' USING ERRCODE = '22023'; END IF;
+  i_r := v_desde::timestamp AT TIME ZONE z;
+  f_r := (v_hasta + 1)::timestamp AT TIME ZONE z;
+  RETURN QUERY
+  WITH hechos AS (
+    SELECT v.mecanico_id AS mid, NULL::text AS nombre_guardado, 1 AS n, vi.cantidad * vi.precio AS monto, 0 AS np, 0::numeric AS mp
+      FROM public.ventas v
+      JOIN public.venta_items vi ON vi.venta_id = v.id AND vi.inventario_id IS NULL
+      JOIN public.perfiles pm ON pm.id = v.mecanico_id AND pm.rol = 'mecanico'
+     WHERE NOT v.anulada AND COALESCE(v.occurred_at, v.creado_en) >= i_r AND COALESCE(v.occurred_at, v.creado_en) < f_r
+    UNION ALL
+    SELECT tr.mecanico_id, tr.mecanico_nombre, 0, 0::numeric, 1, tr.precio
+      FROM public.trabajos_rapidos tr
+     WHERE tr.estado = 'por_confirmar' AND tr.occurred_at >= i_r AND tr.occurred_at < f_r
+  )
+  SELECT h.mid, COALESCE(max(p.nombre), max(h.nombre_guardado), '—'),
+         sum(h.n)::integer, COALESCE(sum(h.monto), 0)::numeric, sum(h.np)::integer, COALESCE(sum(h.mp), 0)::numeric
+    FROM hechos h LEFT JOIN public.perfiles p ON p.id = h.mid
+   GROUP BY h.mid, CASE WHEN h.mid IS NULL THEN h.nombre_guardado END
+   ORDER BY 4 DESC, 2;
+END
+$function$;
+REVOKE EXECUTE ON FUNCTION public.trabajos_rapidos_resumen(date,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.trabajos_rapidos_resumen(date,date) TO authenticated, service_role;
+
 INSERT INTO public.sync_fases (fase) VALUES ('17a') ON CONFLICT (fase) DO NOTHING;
 DO $post$
 BEGIN
@@ -225,7 +432,19 @@ BEGIN
     RAISE EXCEPTION 'SYNC-17A STOP: reversos_unico_total_uidx no admite reaperturas repetidas';
   END IF;
   IF NOT public.sync_accion_destructiva('reabrir_orden') THEN RAISE EXCEPTION 'SYNC-17A STOP: reabrir_orden no es destructiva'; END IF;
-  RAISE NOTICE 'SYNC-17A: entrada de mercancía y reabrir orden cobrada listas.';
+  IF has_function_privilege('anon', 'public.registrar_trabajo_rapido(uuid,uuid,text,numeric,text,text,timestamptz,text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.confirmar_trabajo_rapido(uuid,uuid,text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.rechazar_trabajo_rapido(uuid,uuid,text,text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.trabajos_rapidos_resumen(date,date)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'SYNC-17A STOP: anon ejecuta una RPC de trabajos rápidos';
+  END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.trabajos_rapidos'::regclass) THEN RAISE EXCEPTION 'SYNC-17A STOP: trabajos_rapidos sin RLS'; END IF;
+  IF has_table_privilege('anon', 'public.trabajos_rapidos', 'SELECT') OR has_table_privilege('authenticated', 'public.trabajos_rapidos', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.trabajos_rapidos', 'UPDATE') OR has_table_privilege('authenticated', 'public.trabajos_rapidos', 'DELETE')
+     OR EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'trabajos_rapidos' AND cmd <> 'SELECT') THEN
+    RAISE EXCEPTION 'SYNC-17A STOP: trabajos_rapidos admite escritura directa o lectura anónima';
+  END IF;
+  RAISE NOTICE 'SYNC-17A: entrada de mercancía, reabrir orden cobrada y trabajos rápidos listos.';
 END
 $post$;
 COMMIT;

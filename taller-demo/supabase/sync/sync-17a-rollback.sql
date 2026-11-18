@@ -1,8 +1,9 @@
 -- ENTIMOTORS OS 3.17.0 · PARTE B · ROLLBACK de sync-17a-parte-b.sql · NO EJECUTADO EN PRODUCCIÓN
--- SE NIEGA si ya existen movimientos 'entrada' (el ledger solo se agrega: no se borran ni se reetiquetan) o si alguna orden se reabrió.
+-- SE NIEGA si ya existen movimientos 'entrada' (el ledger solo se agrega: no se borran ni se reetiquetan), si alguna orden se reabrió o si
+-- hay algún trabajo rápido.
 -- Si no, quita lo de 17a y deja el esquema como la cadena + 15g. Va ANTES de los rollbacks de 15x.
 --
--- Sin ruta sync.forzar_rollback, en ninguno de los dos casos:
+-- Sin ruta sync.forzar_rollback, en ninguno de los tres casos:
 --  · ENTRADAS: el CHECK original no se puede restaurar mientras existan filas tipo entrada, y el ledger es append-only (borrarlas
 --    falsificaría el historial de inventario).
 --  · REAPERTURAS: no hay ninguna orden reabierta para la que volver a 15e sea seguro. El ingreso original queda en caja (compensado) y la
@@ -12,7 +13,11 @@
 --      (3) tiene su reverso de reapertura → con reversos_unico_total_uidx de SYNC-1 la orden ya no se podría anular nunca (anular_orden
 --          insertaría un segundo reverso tipo 'orden'), y si ya se anuló, ese índice no se puede restaurar.
 --    Borrar reversos o movimientos de caja para «hacer sitio» falsearía el dinero. Volver atrás con reaperturas exige trabajo manual.
--- Las tareas siguientes añaden aquí sus propias negativas.
+--  · TRABAJOS RÁPIDOS: quitar la tabla con filas borra el registro de quién hizo qué y cómo se decidió. Lo confirmado sobrevive como venta,
+--    pero un trabajo «por confirmar» es dinero que el mecánico ya recibió y que todavía NO está en caja: borrarlo lo haría desaparecer sin
+--    rastro, y un rechazado pierde su motivo. Tampoco hay forma segura de «guardarlos aparte» dentro de un rollback que deja el esquema
+--    idéntico a 15g. Con cualquier trabajo rápido se niega siempre; volver atrás exige primero sacar una copia a mano.
+
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
 SET LOCAL lock_timeout = '5s';
@@ -29,8 +34,21 @@ BEGIN
   IF n > 0 OR m > 0 THEN
     RAISE EXCEPTION 'SYNC-17A ROLLBACK STOP: hay % orden(es) reabierta(s) (% reverso(s) de reapertura); su dinero ya no cabe en «un ingreso y un reverso por orden» de 15e/SYNC-1', m, n;
   END IF;
+  IF to_regclass('public.trabajos_rapidos') IS NOT NULL THEN
+    EXECUTE 'SELECT count(*) FROM public.trabajos_rapidos' INTO n;
+    IF n > 0 THEN
+      RAISE EXCEPTION 'SYNC-17A ROLLBACK STOP: hay % trabajo(s) rápido(s); quitar la tabla borraría quién hizo qué (y lo «por confirmar» es dinero que aún no está en caja)', n;
+    END IF;
+  END IF;
 END
 $pre$;
+
+-- ═══ TRABAJOS RÁPIDOS ═══
+DROP FUNCTION IF EXISTS public.trabajos_rapidos_resumen(date,date);
+DROP FUNCTION IF EXISTS public.rechazar_trabajo_rapido(uuid,uuid,text,text);
+DROP FUNCTION IF EXISTS public.confirmar_trabajo_rapido(uuid,uuid,text);
+DROP FUNCTION IF EXISTS public.registrar_trabajo_rapido(uuid,uuid,text,numeric,text,text,timestamptz,text);
+DROP TABLE IF EXISTS public.trabajos_rapidos;
 
 -- ═══ REABRIR ORDEN COBRADA ═══
 DROP FUNCTION IF EXISTS public.reabrir_orden(uuid,uuid,text,uuid,text);

@@ -753,9 +753,33 @@ concurrencia17a() {
   rm -rf "$tmp"
 }
 
-# 3.17.0 · Parte B · sync-17a (entrada de mercancía, reabrir orden cobrada; las tareas siguientes añaden secciones al mismo archivo).
+# Review Focus (Task 3): el MISMO trabajo rápido confirmado desde dos teléfonos a la vez (dos op distintos). A confirma y mantiene la
+# transacción abierta; B llega mientras tanto, espera el candado de la fila del trabajo y, al soltarse, ve que ya se confirmó: una sola venta.
+concurrencia17a_trabajos() {
+  local db="$1" r tmp trab=00000000-0000-4000-9000-000000097400
+  tmp=$(mktemp -d)
+  sesion() { echo "SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-00000000000$1', false), set_config('request.jwt.claims', '{\"sub\":\"00000000-0000-4000-8000-00000000000$1\",\"role\":\"authenticated\"}', false), set_config('role', 'authenticated', false);"; }
+  { sesion 3; echo "SELECT public.registrar_trabajo_rapido('00000000-0000-4000-9000-000000097401', '$trab', 'Carrera de confirmación', 500, 'efectivo');"; } | "${PSQL[@]}" -U supabase_admin -d "$db" -At >/dev/null
+  { sesion 2; echo "BEGIN; SELECT public.confirmar_trabajo_rapido('00000000-0000-4000-9000-000000097411', '$trab', 'tel-a'); SELECT pg_sleep(2); COMMIT;"; } | "${PSQL[@]}" -U supabase_admin -d "$db" -At > "$tmp/a.txt" 2>&1 &
+  local p1=$!; sleep 0.6
+  { sesion 1; echo "SELECT public.confirmar_trabajo_rapido('00000000-0000-4000-9000-000000097412', '$trab', 'tel-b');"; } | "${PSQL[@]}" -U supabase_admin -d "$db" -At > "$tmp/b.txt" 2>&1
+  wait $p1
+  r=$("${PSQL[@]}" -U supabase_admin -d "$db" -At -c "SELECT (SELECT estado FROM public.trabajos_rapidos WHERE id = '$trab')
+      || '|' || (SELECT count(*) FROM public.venta_items WHERE nombre = 'Carrera de confirmación')
+      || '|' || (SELECT count(*) FROM public.caja_movimientos c JOIN public.ventas v ON v.id = c.venta_id JOIN public.venta_items vi ON vi.venta_id = v.id
+                  WHERE vi.nombre = 'Carrera de confirmación' AND c.tipo = 'ingreso' AND c.monto = 500)
+      || '|' || (SELECT decidido_por::text = '00000000-0000-4000-8000-000000000002' FROM public.trabajos_rapidos WHERE id = '$trab')")
+  if [ "$r" = "confirmado|1|1|true" ] && grep -q "Este trabajo ya se confirmó" "$tmp/b.txt" && grep -q "venta_id" "$tmp/a.txt"; then
+    ok "carrera confirmar ↔ confirmar (dos teléfonos): UNA venta y UN ingreso; el segundo recibe «Este trabajo ya se confirmó»"
+  else mal "carrera confirmar trabajo: estado|ventas|ingresos|decidió cajero = $r · A: $(tr '\n' ' ' < "$tmp/a.txt" | cut -c1-160) · B: $(tr '\n' ' ' < "$tmp/b.txt" | cut -c1-200)"; fi
+  r=$("${PSQL[@]}" -U supabase_admin -d "$db" -At -c "SELECT public.verificar_invariantes()::text || ' ' || public.finanzas_invariantes()::text")
+  [ "$r" = "[] []" ] && ok "carrera de trabajos: verificar_invariantes() y finanzas_invariantes() vacías" || mal "carrera de trabajos: invariantes $r"
+  rm -rf "$tmp"
+}
+
+# 3.17.0 · Parte B · sync-17a (entrada de mercancía, reabrir orden cobrada, trabajos rápidos del mecánico).
 fase17a() {
-  echo "== 3.17.0 · Parte B · entrada de mercancía sin PIN y reabrir orden cobrada (sync-17a) =="
+  echo "== 3.17.0 · Parte B · entrada de mercancía sin PIN, reabrir orden cobrada y trabajos rápidos (sync-17a) =="
   local CADENA="1-esquema 2-seguridad 3-rpc 3b-importacion 3p-pin 5-cotizacion-items 6-mecanicos-ordenes 7a-inventario 9-fotos 10-importacion sec-1c-clave-intentos 15a-cotizacion-inventario 15b-presupuestos-stock 15c-mensajes-realtime 15d-owner-pin-usuarios 15e-finanzas 15f-legado-313 15g-rendimiento-rls"
   local s r d f arch
   q() { "${PSQL[@]}" -U supabase_admin -d "$1" -At -c "$2"; }
@@ -766,7 +790,7 @@ fase17a() {
   done
   s=$(correr t_17a_a "$SQLDIR/sync-17a-parte-b.sql") && ok "sync-17a aplica sobre la cadena + 15g" || { mal "sync-17a falló: $(tail -6 <<<"$s")"; return; }
   s=$(correr t_17a_a "$SQLDIR/sync-17a-parte-b.sql") && ok "sync-17a re-aplica (forward x2, idempotente)" || mal "sync-17a no es idempotente: $(tail -4 <<<"$s")"
-  pruebas t_17a_a "$AQUI/sql/17a-entrada.test.sql" "$AQUI/sql/17a-reabrir.test.sql"
+  pruebas t_17a_a "$AQUI/sql/17a-entrada.test.sql" "$AQUI/sql/17a-reabrir.test.sql" "$AQUI/sql/17a-trabajos-rapidos.test.sql"
   s=$(correr t_17a_a "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "SYNC-17A ROLLBACK STOP" <<<"$s" && ok "rollback se NIEGA con entradas en el ledger" || mal "rollback no se negó con entradas: $(tail -3 <<<"$s")"
   "$AQUI/entorno-local.sh" borra t_17a_a >/dev/null
   "$AQUI/entorno-local.sh" copia t_17a_b >/dev/null
@@ -785,6 +809,11 @@ fase17a() {
   # las pruebas de finanzas de 15e (dinero no duplicado, invariantes, concurrencia) siguen pasando sobre la cadena + 17a
   pruebas t_17a_b "$AQUI/sql/15e-finanzas.test.sql"
   concurrencia15e t_17a_b
+  concurrencia17a_trabajos t_17a_b
+  # con trabajos rápidos (y nada más de 17a) el rollback se niega, también forzado: ver el encabezado del rollback
+  s=$(correr t_17a_b "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "SYNC-17A ROLLBACK STOP: hay [0-9]* trabajo(s) rápido(s)" <<<"$s" && ok "rollback se NIEGA con trabajos rápidos" || mal "rollback no se negó con trabajos rápidos: $(tail -3 <<<"$s")"
+  s=$(PGOPTIONS="-c sync.forzar_rollback=si" correr t_17a_b "$SQLDIR/sync-17a-rollback.sql" 2>&1); grep -q "SYNC-17A ROLLBACK STOP: hay [0-9]* trabajo(s) rápido(s)" <<<"$s" && ok "…y también forzado (sync.forzar_rollback=si)" || mal "el rollback forzado no se negó con trabajos rápidos: $(tail -3 <<<"$s")"
+  [ "$(q t_17a_b "SELECT count(*) FROM public.trabajos_rapidos")" = "1" ] && ok "…sin tocar nada (la tabla y su trabajo siguen)" || mal "el rollback rechazado con trabajos dejó cambios"
   concurrencia17a t_17a_b
   # con una orden reabierta el rollback se niega, también forzado (no hay vuelta segura a 15e: ver el encabezado del rollback)
   q t_17a_b "UPDATE public.ordenes SET reaperturas = 1 WHERE id = '00000000-0000-4000-9000-000000098001'" >/dev/null
