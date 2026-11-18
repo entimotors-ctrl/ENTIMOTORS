@@ -861,7 +861,11 @@ async function prepararModoNube(session) {
   syncMotor.onCambio((ev) => { if (ev.tipo === "rpc-ok" && ev.datos?.rpc === "enviar_mensaje" && ev.datos.resultado?.id) recibirAviso({ e: "mensajes", id: ev.datos.resultado.id }); });
   // 3.17.0: una decisión de trabajo rápido que esperaba la red ya llegó → bajar el trabajo, la venta y su ingreso (si no, la tarjeta volvería
   // a ofrecer «Recibí el dinero» con datos viejos y la caja no tendría el ingreso hasta la próxima descarga)
-  syncMotor.onCambio((ev) => { if (ev.tipo === "rpc-ok" && RPC_DECIDIR_TRABAJO.includes(ev.datos?.rpc)) trasDecisionEnviada(ev.datos.op_id); });
+  syncMotor.onCambio((ev) => {
+    if (ev.tipo === "rpc-ok" && RPC_DECIDIR_TRABAJO.includes(ev.datos?.rpc)) trasDecisionEnviada(ev.datos.op_id).catch((e) => console.warn("[3.17] trabajo rápido enviado: no se pudo poner al día la pantalla", e));
+  });
+  // 3.17: una entrada de mercancía que esperaba la señal ya llegó → bajar la existencia de la nube (el «+N pendiente» se va)
+  syncMotor.onCambio((ev) => { if (ev.tipo === "rpc-ok" && ev.datos?.rpc === "registrar_entrada_stock") trasEntradaEnviada().catch((e) => console.warn("[3.17] entrada enviada: no se pudo poner al día la pantalla", e)); });
   /* Bootstrap (SYNC-5 sección 10): con cursor vacío, pull() pagina desde el principio. Si no hay red, sigue igual — arrancar() reintentará.
      3.15 (Bloque 7) · ARRANQUE EN CALIENTE DEL TALLER: si ESTE dispositivo ya completó la descarga inicial en una sesión anterior, la app se
      pinta con lo que ya tiene guardado y la puesta al día corre en segundo plano, en el MISMO orden de siempre (descarga → ciclo del motor
@@ -2065,7 +2069,7 @@ function programarChipNube() {
   chipNubeT = setTimeout(() => { chipNubeT = null; renderSyncChipNube(); }, 150);
 }
 const ENTIDAD_LEGIBLE = { clientes: "Clientes", motos: "Motos", citas: "Citas", categorias_inv: "Categorías", inventario: "Inventario",
-  cotizaciones: "Cotizaciones", ordenes: "Órdenes", ventas_rapidas: "Ventas", creditos: "Créditos", caja_movimientos: "Caja", rpc: "Operación" };
+  cotizaciones: "Cotizaciones", ordenes: "Órdenes", ventas_rapidas: "Ventas", creditos: "Créditos", caja_movimientos: "Caja", trabajos_rapidos: "Trabajos rápidos", rpc: "Operación" };
 // SYNC-9: fotos que la nube rechazó de forma definitiva (orden reasignada/cerrada, sin permiso) — nunca en silencio
 async function fotosRechazadas() {
   if (!syncBd || !window.SyncFotos) return [];
@@ -6868,8 +6872,25 @@ alHacerClicUnaVez(document.getElementById("btnGuardarCliente"), async () => {
 /* ================= INVENTARIO ================= */
 let inventarioFiltro = null; // null | "stockBajo"
 
+/* 3.17 · entradas de mercancía que esperan la señal. La existencia local es SIEMPRE la de la nube (aquí nunca se suma), pero lo que
+   llegó y ya está en la cola se ve como «+N pendiente» y el TPV lo cuenta como disponible: la venta sin conexión ya la acepta la nube
+   (a lo sumo queda en revisión). Clave: uid del repuesto en la nube. Lo rechazado no cuenta. */
+async function entradasPendientes() {
+  const m = new Map();
+  if (!finanzasNube() || !syncBd) return m;
+  let ops = [];
+  try { ops = await syncBd.outbox.todos(); } catch (e) { return m; }
+  for (const o of ops) {
+    if (o.rpc !== "registrar_entrada_stock" || o.estado === "rejected" || !o.params?.p_inventario_id) continue;
+    const n = Number(o.params.p_cantidad) || 0;
+    if (n > 0) m.set(o.params.p_inventario_id, (m.get(o.params.p_inventario_id) || 0) + n);
+  }
+  return m;
+}
+const pendienteDe = (pend, r) => (r && r.uid && pend.get(r.uid)) || 0;
+function marcaEntradaPendiente(n) { return n > 0 ? ` <span class="entrada-pend" data-entrada-pendiente title="Entrada guardada sin señal: se sube sola">+${n} pendiente</span>` : ""; }
 async function renderInventario() {
-  const invAll = await DB.getAll("inventario");
+  const [invAll, pend] = await Promise.all([DB.getAll("inventario"), entradasPendientes()]);
   const stockBajo = invAll.filter(r => r.cantidad <= (r.stockMinimo ?? 3));
   const valorTotal = invAll.reduce((s, r) => s + r.cantidad * r.precio, 0);
 
@@ -6891,7 +6912,7 @@ async function renderInventario() {
     <tr class="rep-row" data-id="${r.id}">
       <td style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">${r.foto ? `<img class="thumb-sm" src="${r.foto}" loading="lazy" decoding="async" alt="">` : ""}${esc(r.nombre)}</td>
       <td style="cursor:pointer;">${esc(r.modelo || "Todos")}</td>
-      <td class="num" style="cursor:pointer;">${r.cantidad}${r.requiereRevision ? ` <span title="Stock negativo por una venta sin conexión: revisar">⚠</span>` : ""}</td>
+      <td class="num" style="cursor:pointer;">${r.cantidad}${r.requiereRevision ? ` <span title="Stock negativo por una venta sin conexión: revisar">⚠</span>` : ""}${marcaEntradaPendiente(pendienteDe(pend, r))}</td>
       <td class="num" style="cursor:pointer;">${money(r.precio)}</td>
       <td class="no-abrir"><label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" class="chk-publicar" data-id="${r.id}" ${r.publicarEnWeb ? "checked" : ""} style="width:1.05rem; height:1.05rem; margin:0; accent-color:var(--red);"></label></td>
       <td class="no-abrir">${puedeDarEntrada() ? `<div class="acciones-renglon"><button type="button" class="btn small btn-entrada" data-id="${r.id}">＋ Entrada</button></div>` : ""}</td>
@@ -6927,7 +6948,8 @@ async function openRepuestoDetalle(id) {
   repDetalleActualId = id;
   document.getElementById("repDetalleNombre").textContent = r.nombre;
   document.getElementById("repDetalleModelo").textContent = `Modelo compatible: ${r.modelo || "Todos"}`;
-  document.getElementById("repDetalleCantidad").textContent = r.cantidad + (r.requiereRevision ? " ⚠ revisar" : "");
+  const pendDetalle = pendienteDe(await entradasPendientes(), r);
+  document.getElementById("repDetalleCantidad").innerHTML = esc(String(r.cantidad) + (r.requiereRevision ? " ⚠ revisar" : "")) + marcaEntradaPendiente(pendDetalle);
   // SYNC-7B: ajuste manual por ledger (ajustar_stock). Admin directo, cajero con PIN; el mecánico no lo ve.
   document.getElementById("btnAjustarStock").style.display = finanzasNube() && ["admin", "cajero"].includes(currentUser?.rol) ? "" : "none";
   document.getElementById("btnEntradaStock").style.display = puedeDarEntrada() ? "" : "none";
@@ -6956,13 +6978,22 @@ document.getElementById("btnAjustarStock").addEventListener("click", async () =>
    hay señal, y el costo lo cambia la misma RPC; sin nube suma directo y lo anota en la auditoría. */
 function puedeDarEntrada() { return ["admin", "cajero"].includes(currentUser?.rol); }
 let entradaRepuestoId = null;
+async function trasEntradaEnviada() {
+  await bajarNube(["inventario"]);
+  if (document.getElementById("view-inventario")?.classList.contains("active")) await renderInventario();
+  if (document.getElementById("view-pos")?.classList.contains("active")) await renderPOS();
+  if (document.getElementById("modalRepuestoDetalle")?.classList.contains("active") && repDetalleActualId != null) await openRepuestoDetalle(repDetalleActualId);
+}
 function cantidadEntrada() { return Number(String(document.getElementById("entradaCantidad").value).replace(",", ".")); }
 async function pintarEntrada() {
   const r = await DB.get("inventario", entradaRepuestoId);
   if (!r) return;
   const n = cantidadEntrada();
+  const pend = pendienteDe(await entradasPendientes(), r);
+  const hay = Number(r.cantidad) + pend;
+  const nota = pend > 0 ? ` (${r.cantidad} + ${pend} pendiente)` : "";
   document.getElementById("entradaResultado").textContent = Number.isFinite(n) && n > 0
-    ? `Hay ${r.cantidad} → quedarán ${Number(r.cantidad) + n}` : `Hay ${r.cantidad}`;
+    ? `Hay ${hay}${nota} → quedarán ${hay + n}` : `Hay ${hay}${nota}`;
 }
 async function abrirEntrada(id, cantidad = 1) {
   const r = await DB.get("inventario", id);
@@ -7189,7 +7220,7 @@ async function refreshPosClienteSelect() {
 }
 
 async function renderPOS() {
-  const [inv, cats] = await Promise.all([DB.getAll("inventario"), DB.getAll("categorias_inv")]);
+  const [inv, cats, pend] = await Promise.all([DB.getAll("inventario"), DB.getAll("categorias_inv"), entradasPendientes()]);
   await refreshPosClienteSelect();
 
   document.getElementById("posCategorias").innerHTML = [{ id: null, nombre: "Todas" }, ...cats].map(c => `
@@ -7210,13 +7241,13 @@ async function renderPOS() {
   });
 
   const grid = document.getElementById("posGrid");
-  grid.innerHTML = productos.length ? productos.map(r => `
-    <button type="button" class="pos-prod" data-id="${r.id}" ${r.cantidad <= 0 ? "disabled" : ""}>
+  grid.innerHTML = productos.length ? productos.map(r => { const p = pendienteDe(pend, r), disp = Number(r.cantidad) + p; return `
+    <button type="button" class="pos-prod" data-id="${r.id}" ${disp <= 0 ? "disabled" : ""}>
       ${r.foto ? `<img src="${r.foto}">` : `<div style="height:70px; display:flex; align-items:center; justify-content:center; background:var(--panel-strong); border-radius:0.4rem; font-size:1.6rem;">🔧</div>`}
       <span class="nom">${esc(r.nombre)}</span>
       <span class="pr">${money(r.precio)}</span>
-      <span class="st">${r.cantidad > 0 ? `${r.cantidad} en stock` : "Sin stock"}</span>
-    </button>`).join("") : `<div class="empty">Ningún repuesto coincide con la búsqueda.</div>`;
+      <span class="st">${p > 0 ? `${r.cantidad} en stock` : disp > 0 ? `${disp} en stock` : "Sin stock"}${marcaEntradaPendiente(p)}</span>
+    </button>`; }).join("") : `<div class="empty">Ningún repuesto coincide con la búsqueda.</div>`;
 
   grid.querySelectorAll(".pos-prod").forEach(btn => {
     btn.addEventListener("click", () => agregarAlCarritoPOS(Number(btn.dataset.id)));
@@ -7227,12 +7258,14 @@ async function renderPOS() {
 
 async function agregarAlCarritoPOS(inventarioId) {
   const r = await DB.get("inventario", inventarioId);
-  if (!r || r.cantidad <= 0) return;
+  // lo disponible = la existencia de la nube + las entradas de este dispositivo que esperan la señal
+  const disponible = r ? Number(r.cantidad) + pendienteDe(await entradasPendientes(), r) : 0;
+  if (!r || disponible <= 0) return;
   const existente = posCarrito.find(it => it.inventarioId === inventarioId);
   const enCarrito = existente ? existente.cantidad : 0;
-  if (enCarrito + 1 > r.cantidad) { toast(`Solo hay ${r.cantidad} en stock de "${r.nombre}"`, "off"); return; }
-  if (existente) existente.cantidad++;
-  else posCarrito.push({ inventarioId, nombre: r.nombre, cantidad: 1, precio: r.precio, stockDisponible: r.cantidad });
+  if (enCarrito + 1 > disponible) { toast(`Solo hay ${disponible} en stock de "${r.nombre}"`, "off"); return; }
+  if (existente) { existente.cantidad++; existente.stockDisponible = disponible; }
+  else posCarrito.push({ inventarioId, nombre: r.nombre, cantidad: 1, precio: r.precio, stockDisponible: disponible });
   renderPosCarrito();
 }
 

@@ -27,7 +27,7 @@ const PLANTILLAS = [
   ["carrito", (n) => `"${n}" agregado al carrito`, "toast(`\"${item.nombre}\" agregado al carrito`);"],
   ["cliente nuevo", (n) => `«${n}» quedó registrado como cliente`, "toast(`«${nombre}» quedó registrado como cliente`); }"],
   ["presupuesto por WhatsApp", (n) => `WhatsApp abierto con el presupuesto para ${n} — falta pulsar enviar`, "toast(`WhatsApp abierto con el presupuesto para ${cliente.nombre} — falta pulsar enviar`);"],
-  ["stock insuficiente", (n) => `Solo hay 2 en stock de "${n}"`, 'toast(`Solo hay ${r.cantidad} en stock de "${r.nombre}"`, "off");'],
+  ["stock insuficiente", (n) => `Solo hay 2 en stock de "${n}"`, 'toast(`Solo hay ${disponible} en stock de "${r.nombre}"`, "off");'],
 ];
 
 async function entorno(mutar) {

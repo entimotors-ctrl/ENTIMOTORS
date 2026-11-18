@@ -24,7 +24,7 @@ const uno = (q) => pila.sql(q).trim();
 function sembrar(cant) {
   pila.limpiar();
   pila.sql(`insert into public.inventario (id, nombre, precio_venta, costo_compra) values ('${INV}', 'Filtro 17B', 100, 60);
-    insert into public.inventario_movimientos (inventario_id, tipo, cantidad) values ('${INV}', 'apertura', ${cant});`);
+    ${cant ? `insert into public.inventario_movimientos (inventario_id, tipo, cantidad) values ('${INV}', 'apertura', ${cant});` : ""}`);
 }
 const existencia = () => Number(uno(`select cantidad from public.inventario where id = '${INV}'`));
 
@@ -119,6 +119,67 @@ for (const nav of NAVS) {
       assert.equal(existencia(), 10, "respuesta perdida + reintento = UNA entrada");
       assert.equal(v.local, 10);
       assert.equal(uno(`select count(*) from public.inventario_movimientos where inventario_id = '${INV}' and tipo = 'entrada'`), "1");
+    });
+
+    test("sin señal la entrada se ve como «+2 pendiente» (lista, detalle y TPV) y se puede vender; al enviarse la cola la marca se va y queda lo de la nube", async () => {
+      sembrar(0);
+      const d = await abrirD("cajero");
+      await d.eval(() => { window.__sinRed = true; forcedOffline = true; return true; });
+      const r = await darEntrada(d, 2);
+      assert.deepEqual(r.toasts, ["Entrada guardada: se sube cuando vuelva la señal"]);
+      assert.equal(r.local, 0, "la existencia local nunca la suma el cliente");
+      const vista = () => d.eval(async (uid) => {
+        const t = (e) => (e ? e.textContent.replace(/\s+/g, " ").trim() : null);
+        const rep = (await DB.getAll("inventario")).find((x) => x.uid === uid);
+        showView("inventario"); await renderInventario();
+        const fila = document.querySelector(`#inventarioBody tr[data-id="${rep.id}"] td.num`);
+        await openRepuestoDetalle(rep.id);
+        const detalle = t(document.getElementById("repDetalleCantidad"));
+        document.getElementById("modalRepuestoDetalle").classList.remove("active");
+        return { fila: t(fila), detalle, local: rep.cantidad, marcas: document.querySelectorAll("#inventarioBody [data-entrada-pendiente]").length };
+      }, INV);
+      const off = await vista();
+      assert.deepEqual(off, { fila: "0 +2 pendiente", detalle: "0 +2 pendiente", local: 0, marcas: 1 });
+      const tpv = await d.eval(async (uid) => {
+        window.__toasts = [];
+        const rep = (await DB.getAll("inventario")).find((x) => x.uid === uid);
+        showView("pos"); await renderPOS();
+        const b = document.querySelector(`#posGrid .pos-prod[data-id="${rep.id}"]`);
+        const antes = { deshabilitado: b.disabled, st: b.querySelector(".st").textContent.replace(/\s+/g, " ").trim() };
+        for (let i = 0; i < 3; i++) { await agregarAlCarritoPOS(rep.id); }
+        const carrito = posCarrito.map((it) => it.cantidad);
+        posCarrito = []; renderPosCarrito();
+        return { ...antes, carrito, toasts: window.__toasts.slice() };
+      }, INV);
+      assert.equal(tpv.deshabilitado, false, "con la entrada pendiente el producto se puede vender");
+      assert.equal(tpv.st, "0 en stock +2 pendiente");
+      assert.deepEqual(tpv.carrito, [2], "se cuentan las 2 que llegaron");
+      assert.deepEqual(tpv.toasts, ['Solo hay 2 en stock de "Filtro 17B"']);
+      // solo se ENVÍA la cola (flush, sin la descarga correctiva de sincronizar): lo que baja la existencia es el aviso rpc-ok
+      const v = await d.eval(async () => {
+        window.__sinRed = false; forcedOffline = false;
+        showView("inventario"); await renderInventario();
+        const hasta = Date.now() + 70000;
+        let vacia = false;
+        while (Date.now() < hasta && !vacia) {
+          await syncMotor.flush();
+          vacia = !(await syncBd.outbox.todos()).some((o) => o.estado === "pending" || o.estado === "syncing");
+          if (!vacia) await new Promise((r) => setTimeout(r, 300));
+        }
+        return { vacia, rechazos: (await syncBd.outbox.todos()).filter((o) => o.estado === "rejected").length };
+      }, null, { plazoMs: 90000 });
+      assert.equal(v.vacia, true); assert.equal(v.rechazos, 0);
+      assert.equal(existencia(), 2);
+      assert.ok(await d.eval(async (uid) => {
+        for (let i = 0; i < 80; i++) {
+          const rep = (await DB.getAll("inventario")).find((x) => x.uid === uid);
+          const fila = document.querySelector(`#inventarioBody tr[data-id="${rep.id}"] td.num`);
+          if (rep.cantidad === 2 && fila && fila.textContent.trim() === "2" && !document.querySelector("#inventarioBody [data-entrada-pendiente]")) return true;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        return false;
+      }, INV, { plazoMs: 20000 }), "la pantalla se pone al día sola: sin marca y con la existencia de la nube");
+      assert.deepEqual(await vista(), { fila: "2", detalle: "2", local: 2, marcas: 0 });
     });
 
     test("el costo cambia en la nube (la RPC) y baja con el pull", async () => {
