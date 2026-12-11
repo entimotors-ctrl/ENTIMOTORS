@@ -1,7 +1,7 @@
 -- ENTIMOTORS OS 3.17.1 · ROLLBACK de sync-17b-citas-fotos.sql · NO EJECUTADO EN PRODUCCIÓN
 -- SE NIEGA si hay citas agendadas por mecánicos (origen = 'mecanico') o fotos ligadas por 17b (ordenes.fotos_presupuesto con algo,
 -- trabajos_rapidos.foto_path, o auditoría agregar-foto-taller / quitar-foto): quitar las columnas o las funciones borraría ese registro.
--- Con sync.forzar_rollback = si se puede forzar SOLO lo de citas (las citas quedan como citas internas normales).
+-- Con sync.forzar_rollback = si se puede forzar SOLO lo de citas (lo de fotos se niega siempre) (las citas quedan como citas internas normales).
 -- Si no, deja el esquema como la cadena + 17a. Va ANTES del rollback de 17a.
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
@@ -10,6 +10,12 @@ SET LOCAL lock_timeout = '5s';
 DO $pre$
 DECLARE n int;
 BEGIN
+  SELECT count(*) INTO n FROM public.ordenes WHERE fotos_presupuesto IS DISTINCT FROM '[]'::jsonb;
+  IF n > 0 THEN RAISE EXCEPTION 'SYNC-17B ROLLBACK STOP: hay % orden(es) con fotos de presupuesto en la nube; quitar la columna las perdería', n; END IF;
+  SELECT count(*) INTO n FROM public.trabajos_rapidos WHERE foto_path IS NOT NULL;
+  IF n > 0 THEN RAISE EXCEPTION 'SYNC-17B ROLLBACK STOP: hay % trabajo(s) rápido(s) con foto', n; END IF;
+  SELECT count(*) INTO n FROM public.auditoria WHERE accion IN ('agregar-foto-taller', 'quitar-foto');
+  IF n > 0 THEN RAISE EXCEPTION 'SYNC-17B ROLLBACK STOP: el Taller ya ligó o quitó % foto(s) en la nube (agregar_foto_orden de SYNC-9 no las reconoce como suyas)', n; END IF;
   SELECT count(*) INTO n FROM public.citas WHERE origen = 'mecanico';
   IF n > 0 AND current_setting('sync.forzar_rollback', true) IS DISTINCT FROM 'si' THEN
     RAISE EXCEPTION 'SYNC-17B ROLLBACK STOP: hay % cita(s) agendada(s) por mecánicos (sync.forzar_rollback = si para seguir)', n;
@@ -18,6 +24,32 @@ END
 $pre$;
 
 -- ═══ FOTOS EN LA NUBE ═══
+-- políticas de Storage tal como las deja SYNC-2
+DROP POLICY IF EXISTS taller_lee_media ON storage.objects;
+CREATE POLICY taller_lee_media ON storage.objects AS PERMISSIVE FOR SELECT TO authenticated
+  USING (bucket_id = 'entimotors-taller'
+     AND (public.ve_todo_el_taller()
+          OR (array_length(storage.foldername(name), 1) = 2
+              AND (storage.foldername(name))[1] = 'ordenes'
+              AND public.mecanico_asignado_a_orden((storage.foldername(name))[2]))));
+DROP POLICY IF EXISTS taller_sube_media ON storage.objects;
+CREATE POLICY taller_sube_media ON storage.objects AS PERMISSIVE FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'entimotors-taller'
+     AND array_length(storage.foldername(name), 1) = 2
+     AND ((public.ve_todo_el_taller() AND (storage.foldername(name))[1] IN ('motos', 'ordenes', 'inventario'))
+          OR ((storage.foldername(name))[1] = 'ordenes'
+              AND public.mecanico_asignado_a_orden((storage.foldername(name))[2]))));
+DROP FUNCTION IF EXISTS public.agregar_foto_trabajo_rapido(uuid,uuid,text,text);
+DROP FUNCTION IF EXISTS public.mecanico_dueno_trabajo_rapido(text,boolean);
+DROP FUNCTION IF EXISTS public.quitar_foto_taller(uuid,uuid,text,text,text);
+DROP FUNCTION IF EXISTS public.agregar_foto_taller(uuid,uuid,text,text,text);
+DROP FUNCTION IF EXISTS public.foto_en_almacenamiento(text);
+DROP TRIGGER IF EXISTS sync_guardia_fila ON public.trabajos_rapidos;
+CREATE TRIGGER sync_guardia_fila BEFORE UPDATE OR DELETE ON public.trabajos_rapidos FOR EACH ROW
+  EXECUTE FUNCTION public.sync_guardia('campos', 'estado,venta_id,decidido_por,decidido_en,rechazo_motivo,mecanico_id,created_by,updated_at,rev,updated_by,last_op_id');
+ALTER TABLE public.trabajos_rapidos DROP CONSTRAINT IF EXISTS trabajos_rapidos_foto_path_check;
+ALTER TABLE public.trabajos_rapidos DROP COLUMN IF EXISTS foto_path;
+ALTER TABLE public.ordenes DROP COLUMN IF EXISTS fotos_presupuesto;
 
 -- ═══ CITAS DEL MECÁNICO ═══
 DROP FUNCTION IF EXISTS public.cancelar_cita_mecanico(uuid,uuid,text,text);

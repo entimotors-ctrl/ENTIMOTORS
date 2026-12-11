@@ -1,7 +1,7 @@
 -- 3.17.1 · citas del mecánico (sync-17b). Con 00-prelude.sql + 15c-realtime-stub.sql + 15d-auth-stub.sql + cadena hasta 17b.
 -- Cuentas: 1 admin · 2 cajero · 3 mecánico M1 · 4 mecánico M2 · 6 mecánico inactivo. Ids de datos: pg_temp.id(41xx..44xx).
 -- falla_como: cambia de usuario y espera el error en UNA sentencia (pg_temp.como vale solo dentro de la transacción)
-CREATE FUNCTION pg_temp.falla_como(n int, nombre text, sentencia text, patron text DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION pg_temp.falla_como(n int, nombre text, sentencia text, patron text DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN PERFORM pg_temp.como(n); PERFORM pg_temp.falla(nombre, sentencia, patron); PERFORM pg_temp.fin(); END $$;
 CREATE FUNCTION pg_temp.hoy() RETURNS date LANGUAGE sql AS $$ SELECT (clock_timestamp() AT TIME ZONE 'America/Tegucigalpa')::date $$;
 
