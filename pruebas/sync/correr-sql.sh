@@ -823,7 +823,39 @@ fase17a() {
   "$AQUI/entorno-local.sh" borra t_17a_b >/dev/null; "$AQUI/entorno-local.sh" borra t_17a_ref >/dev/null
 }
 
+# 3.17.1 · sync-17b (citas del mecánico y fotos en la nube) sobre la cadena + 17a.
+fase17b() {
+  echo "== 3.17.1 · citas del mecánico y fotos en la nube (sync-17b) =="
+  local CADENA="1-esquema 2-seguridad 3-rpc 3b-importacion 3p-pin 5-cotizacion-items 6-mecanicos-ordenes 7a-inventario 9-fotos 10-importacion sec-1c-clave-intentos 15a-cotizacion-inventario 15b-presupuestos-stock 15c-mensajes-realtime 15d-owner-pin-usuarios 15e-finanzas 15f-legado-313 15g-rendimiento-rls 17a-parte-b"
+  local s d f arch h_ref h_b
+  q() { "${PSQL[@]}" -U supabase_admin -d "$1" -At -c "$2"; }
+  for d in t_17b_ref t_17b_a t_17b_b; do
+    "$AQUI/entorno-local.sh" copia $d >/dev/null || { mal "copia $d"; return; }
+    correr $d "$AQUI/sql/15c-realtime-stub.sql" >/dev/null; correr $d "$AQUI/sql/15d-auth-stub.sql" >/dev/null
+    for f in $CADENA; do arch="$SQLDIR/sync-$f.sql"; [[ "$f" == sec-* ]] && arch="$SQLDIR/$f.sql"; correr $d "$arch" >/dev/null || { mal "no se pudo aplicar $f en $d"; return; }; done
+  done
+  s=$(correr t_17b_a "$SQLDIR/sync-17b-citas-fotos.sql") && ok "sync-17b aplica sobre la cadena + 17a" || { mal "sync-17b falló: $(tail -6 <<<"$s")"; return; }
+  s=$(correr t_17b_a "$SQLDIR/sync-17b-citas-fotos.sql") && ok "sync-17b re-aplica (forward x2, idempotente)" || mal "sync-17b no es idempotente: $(tail -4 <<<"$s")"
+  pruebas t_17b_a $(for f in "$AQUI"/sql/17b-*.test.sql; do echo "$f"; done)
+  s=$(correr t_17b_a "$SQLDIR/sync-17b-rollback.sql" 2>&1); grep -q "SYNC-17B ROLLBACK STOP" <<<"$s" && ok "rollback se NIEGA con datos de 17b" || mal "rollback no se negó con datos de 17b: $(tail -3 <<<"$s")"
+  "$AQUI/entorno-local.sh" borra t_17b_a >/dev/null
+  correr t_17b_b "$SQLDIR/sync-17b-citas-fotos.sql" >/dev/null || { mal "17b en B"; return; }
+  s=$(correr t_17b_b "$SQLDIR/sync-17b-rollback.sql") && ok "rollback sobre base recién migrada (sin datos de 17b)" || mal "rollback falló: $(tail -3 <<<"$s")"
+  comparar t_17b_ref t_17b_b "rollback limpio = esquema IDÉNTICO a la cadena + 17a" "el rollback de 17b no restauró el estado anterior"
+  for f in "sync_rt_citas()" "mecanico_solo_avance_tecnico()"; do
+    h_ref=$(q t_17b_ref "SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.$f'::regprocedure"); h_b=$(q t_17b_b "SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.$f'::regprocedure")
+    [ -n "$h_ref" ] && [ "$h_ref" = "$h_b" ] && ok "rollback: $f igual que antes (md5 $h_b)" || mal "rollback: $f md5 $h_b ≠ $h_ref"
+  done
+  h_ref=$(q t_17b_ref "SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname = 'citas_mecanico_avance'"); h_b=$(q t_17b_b "SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname = 'citas_mecanico_avance'")
+  [ -n "$h_ref" ] && [ "$h_ref" = "$h_b" ] && ok "rollback: el candado citas_mecanico_avance vuelve a ser el de 4C" || mal "rollback: trigger distinto: $h_b"
+  s=$(correr t_17b_b "$SQLDIR/sync-17b-citas-fotos.sql") && ok "forward otra vez tras el rollback" || mal "no re-aplica tras rollback: $(tail -3 <<<"$s")"
+  pruebas t_17b_b "$AQUI/sql/15c-mensajes.test.sql"   # sesión aparte: 17a-trabajos borra el perfil de M1 y ensuciaría 15c
+  pruebas t_17b_b "$AQUI/sql/17a-trabajos-rapidos.test.sql"
+  "$AQUI/entorno-local.sh" borra t_17b_b >/dev/null; "$AQUI/entorno-local.sh" borra t_17b_ref >/dev/null
+}
+
 case "${1:-}" in
+  17b) fase17b ;;
   17a) fase17a ;;
   15g) fase15g ;;
   15f) fase15f ;;
