@@ -71,6 +71,8 @@ for (const nav of NAVS) {
             document.querySelector('#finPeriodoRapido [data-periodo="hoy"]').click();
             await new Promise((ok) => setTimeout(ok, 50)); await renderFinanzas();
             const filtro = { desde: document.getElementById("finDesde").value, hasta: document.getElementById("finHasta").value, filas: [...document.querySelectorAll("#movimientosBody tr")].map((tr) => tr.textContent) };
+            document.getElementById("btnCierreCaja").click();   // 3.17.1: primero se ve (hoy) y de ahí se imprime
+            for (let i = 0; i < 50 && document.getElementById("btnImprimirCierre").disabled; i++) await new Promise((ok) => setTimeout(ok, 50));
             document.getElementById("btnImprimirCierre").click();
             await new Promise((ok) => setTimeout(ok, 300));
             const cierre = [...document.querySelectorAll("#cierreItems tr")].length;

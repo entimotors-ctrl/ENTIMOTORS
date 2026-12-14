@@ -854,7 +854,35 @@ fase17b() {
   "$AQUI/entorno-local.sh" borra t_17b_b >/dev/null; "$AQUI/entorno-local.sh" borra t_17b_ref >/dev/null
 }
 
+fase17c() {
+  echo "== 3.17.1 · tipo de renglón, proveedores y compras (sync-17c) =="
+  local CADENA="1-esquema 2-seguridad 3-rpc 3b-importacion 3p-pin 5-cotizacion-items 6-mecanicos-ordenes 7a-inventario 9-fotos 10-importacion sec-1c-clave-intentos 15a-cotizacion-inventario 15b-presupuestos-stock 15c-mensajes-realtime 15d-owner-pin-usuarios 15e-finanzas 15f-legado-313 15g-rendimiento-rls 17a-parte-b 17b-citas-fotos"
+  local s d f t arch h_ref h_b
+  q() { "${PSQL[@]}" -U supabase_admin -d "$1" -At -c "$2"; }
+  for d in t_17c_ref t_17c_a t_17c_b; do
+    "$AQUI/entorno-local.sh" copia $d >/dev/null || { mal "copia $d"; return; }
+    correr $d "$AQUI/sql/15c-realtime-stub.sql" >/dev/null; correr $d "$AQUI/sql/15d-auth-stub.sql" >/dev/null
+    for f in $CADENA; do arch="$SQLDIR/sync-$f.sql"; [[ "$f" == sec-* ]] && arch="$SQLDIR/$f.sql"; correr $d "$arch" >/dev/null || { mal "no se pudo aplicar $f en $d"; return; }; done
+  done
+  s=$(correr t_17c_a "$SQLDIR/sync-17c-inventario-tipos.sql") && ok "sync-17c aplica sobre la cadena + 17b" || { mal "sync-17c falló: $(tail -6 <<<"$s")"; return; }
+  s=$(correr t_17c_a "$SQLDIR/sync-17c-inventario-tipos.sql") && ok "sync-17c re-aplica (forward x2, idempotente)" || mal "sync-17c no es idempotente: $(tail -4 <<<"$s")"
+  pruebas t_17c_a "$AQUI/sql/17c-inventario-tipos.test.sql"
+  s=$(correr t_17c_a "$SQLDIR/sync-17c-rollback.sql" 2>&1); grep -q "SYNC-17C ROLLBACK STOP" <<<"$s" && ok "rollback se NIEGA con compras registradas" || mal "rollback no se negó: $(tail -3 <<<"$s")"
+  "$AQUI/entorno-local.sh" borra t_17c_a >/dev/null
+  correr t_17c_b "$SQLDIR/sync-17c-inventario-tipos.sql" >/dev/null || { mal "17c en B"; return; }
+  s=$(correr t_17c_b "$SQLDIR/sync-17c-rollback.sql") && ok "rollback sobre base recién migrada" || mal "rollback falló: $(tail -3 <<<"$s")"
+  comparar t_17c_ref t_17c_b "rollback limpio = esquema IDÉNTICO a la cadena + 17b" "el rollback de 17c no restauró el estado anterior"
+  for f in registrar_venta_v2 registrar_credito finalizar_orden trabajos_rapidos_resumen registrar_entrada_stock; do
+    h_ref=$(q t_17c_ref "SELECT md5(prosrc) FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname='$f'"); h_b=$(q t_17c_b "SELECT md5(prosrc) FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname='$f'")
+    [ -n "$h_ref" ] && [ "$h_ref" = "$h_b" ] && ok "rollback: $f igual que antes" || mal "rollback: $f $h_b ≠ $h_ref"
+  done
+  s=$(correr t_17c_b "$SQLDIR/sync-17c-inventario-tipos.sql") && ok "forward otra vez tras el rollback" || mal "no re-aplica tras rollback: $(tail -3 <<<"$s")"
+  for t in 17a-entrada 17a-reabrir 17a-trabajos-rapidos; do pruebas t_17c_b "$AQUI/sql/$t.test.sql"; done   # lo de 3.17.0 sigue igual sobre 17c
+  "$AQUI/entorno-local.sh" borra t_17c_b >/dev/null; "$AQUI/entorno-local.sh" borra t_17c_ref >/dev/null
+}
+
 case "${1:-}" in
+  17c) fase17c ;;
   17b) fase17b ;;
   17a) fase17a ;;
   15g) fase15g ;;

@@ -45,7 +45,7 @@ export const FASES = ["1-esquema", "2-seguridad", "3-rpc", "3b-importacion", "3p
   // 3.17.0 · Parte B: entrada de mercancía sin PIN, reabrir orden cobrada y trabajos rápidos del mecánico (sync-17a)
   "17a-parte-b",
   // 3.17.1: agenda y citas del mecánico por RPC + fotos del Taller y del trabajo rápido en la nube (sync-17b)
-  "17b-citas-fotos"];
+  "17b-citas-fotos", "17c-inventario-tipos"];
 export const FASES_315 = ["15a-cotizacion-inventario", "15b-presupuestos-stock", "15c-mensajes-realtime", "15d-owner-pin-usuarios", "15e-finanzas", "15f-legado-313", "15g-rendimiento-rls"];
 /* 3.15.0 · Bloque 3 · REALTIME REAL (opcional: iniciarPila({ realtime: true })). La MISMA imagen de Supabase Realtime que ya estaba
    descargada (v2.106.0), contenedor PROPIO de esta pila, solo en 127.0.0.1, contra la base de pruebas t_e2e y el mismo secreto JWT

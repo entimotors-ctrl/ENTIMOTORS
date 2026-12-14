@@ -1044,6 +1044,7 @@
   .aviso-fuerte.peligro { background: var(--red-soft); border-color: var(--red-border); }
   .compartir-archivo span.peso { font-size: 0.75rem; color: var(--text-faint); }
   /* la línea de "queda debiendo" es el dato que el cliente pregunta de una vez */
+  .aviso-cobro { background: var(--amber-soft); color: var(--amber); border-radius: 10px; padding: 0.6rem 0.75rem; margin: 0 0 0.7rem; font-size: 0.88rem; font-weight: 600; }
   .saldo-aviso {
     display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem;
     background: var(--amber-soft); border: 1px solid rgba(245,165,36,0.32); border-radius: 0.55rem;
@@ -1609,7 +1610,7 @@
     <section class="view fin-view" id="view-finanzas">
       <div class="view-head">
         <div><h2>Finanzas y caja</h2><p>Lo cobrado (dinero que entró), lo que se debe y la utilidad bruta con el costo histórico de cada repuesto. Día de Honduras.</p></div>
-        <button class="btn ghost small" id="btnImprimirCierre">🖨 Cierre del día</button>
+        <button class="btn ghost small" id="btnCierreCaja">🧾 Cierre de caja</button>
       </div>
 
       <div class="fin-section-label">Resumen financiero</div>
@@ -1900,6 +1901,25 @@
   <div style="text-align:center; margin-top:0.4rem;">¡Gracias por su compra!</div>
 </div>
 
+<!-- Modal: cierre de caja de cualquier día (3.17.1, pedido 13). Se calcula con los movimientos guardados: no hace falta haberlo «hecho» ese día. -->
+<div class="modal-bg" id="modalCierre">
+  <div class="modal">
+    <h3>🧾 Cierre de caja</h3>
+    <div class="pos-cats" id="cierreDias">
+      <button type="button" class="cat-chip" data-cierre-dia="0">Hoy</button>
+      <button type="button" class="cat-chip" data-cierre-dia="-1">Ayer</button>
+    </div>
+    <label for="cierreDiaInput">Otro día</label>
+    <input type="date" id="cierreDiaInput">
+    <div id="cierreVista" aria-live="polite"></div>
+    <div class="modal-actions" style="flex-wrap:wrap;">
+      <button class="btn ghost" id="btnCerrarCierre">Cerrar</button>
+      <button class="btn ghost" id="btnEnviarCierre">📲 Enviar</button>
+      <button class="btn primary" id="btnImprimirCierre">🖨 Imprimir</button>
+    </div>
+  </div>
+</div>
+
 <!-- Plantilla de impresión: cierre de caja del día -->
 <div id="cierreCajaPrint">
   <div class="factura-header">
@@ -1913,9 +1933,12 @@
     <thead><tr><th>Hora</th><th>Tipo</th><th>Categoría</th><th class="num">Monto</th></tr></thead>
     <tbody id="cierreItems"></tbody>
   </table>
+  <div class="factura-total">Apertura de caja: <span id="cierreApertura"></span></div>
   <div class="factura-total">Ingresos: <span id="cierreIngresos"></span></div>
+  <div class="factura-total">Devoluciones y anulados: <span id="cierreDevuelto"></span></div>
   <div class="factura-total">Egresos: <span id="cierreEgresos"></span></div>
   <div class="factura-total">Neto del día: <span id="cierreNeto"></span></div>
+  <div class="factura-total">Efectivo que debe haber en caja: <span id="cierreEfectivo"></span></div>
   <div class="factura-block" style="margin-top:1rem;">
     <b>Por método de pago</b>
     <div id="cierrePorMetodo"></div>

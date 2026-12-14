@@ -246,6 +246,7 @@ const ayudantes = (d) => d.eval(() => {
     const o = await updateOrder(id, (x) => { x.tipoCobro = tipo; x.abonoInicial = 0; });
     await openOrder(o.id);
     document.getElementById("btnAvanzar").click();
+    if (await __esperar(() => activo("modalConfirm"), 6000)) document.getElementById("btnConfirmAceptar").click();   // 3.17.1: confirma el monto
     await __esperar(() => window.__toasts.some((t) => /finalizado|No se finalizó/.test(t)), 20000);
     await syncMotor.pullTodo(); await openOrder(id);
     return window.__toasts.slice();
@@ -321,7 +322,7 @@ for (const nav of NAVS) {
       assert.equal(uno(`select finalizada || '|' || reaperturas || '|' || estado from public.ordenes where id = '${O}'`), "false|1|entregado");
       assert.equal(uno(`select count(*) || '|' || bool_and(autorizado_por = '${PERFILES.admin}') from public.reversos where tipo = 'orden' and registro_id = '${O}'`), "1|true");
       const tras = await d.eval(() => __vistaOrden());
-      assert.equal(tras.corregir, false); assert.equal(tras.avanzar, "Finalizar trabajo y guardar registro");
+      assert.equal(tras.corregir, false); assert.match(tras.avanzar, /^Cobrar L.* de contado y finalizar$/);
       assert.equal(tras.editar, 1, "renglón con ✎"); assert.equal(tras.quitar, 1, "renglón con 🗑");
 
       await d.eval(() => __editarPrecio(600), null, { plazoMs: 30000 });

@@ -3495,11 +3495,11 @@ async function renderDashboard() {
       <span class="big">${money(fin.porCobrar)}</span>
       <span class="sub">${plural(fin.creditosConSaldo, "crédito con saldo", "créditos con saldo")} · todavía no es dinero</span>
     </button>
-    <div class="widget-card ${fin.entregadoSinCobrar > 0 ? "tint-amber" : ""}" id="cardEntregadoSinCobrar">
+    <button type="button" class="widget-card ${fin.entregadoSinCobrar > 0 ? "tint-amber" : ""}" id="cardEntregadoSinCobrar" style="text-align:left; font-family:inherit; cursor:pointer;">
       <span class="eyebrow">Entregado sin cobrar</span>
       <span class="big">${money(fin.entregadoSinCobrar)}</span>
-      <span class="sub">${plural(fin.ordenesEntregadasSinCobrar, "orden entregada", "órdenes entregadas")} sin cobro ni crédito</span>
-    </div>` : ""}
+      <span class="sub">${plural(fin.ordenesEntregadasSinCobrar, "orden entregada", "órdenes entregadas")} sin cobro ni crédito · toca para verlas</span>
+    </button>` : ""}
     <button type="button" class="widget-card" id="cardCotizaciones" style="text-align:left; font-family:inherit; cursor:pointer;">
       <span class="eyebrow">Cotizado sin cerrar</span>
       <span class="big">${money(cotizacionesVivas.reduce((s, c) => s + totalCotizacion(c), 0))}</span>
@@ -3516,6 +3516,7 @@ async function renderDashboard() {
       <div class="seg-legend">${porEtapa.map(s => `<span><span class="dot" style="background:${stageColor[s.key]}"></span>${esc(s.label)} <b>${s.count}</b></span>`).join("")}</div>
     </div>
   `;
+  document.getElementById("cardEntregadoSinCobrar")?.addEventListener("click", verOrdenesSinCobrar);
   document.getElementById("cardPorCobrarDash")?.addEventListener("click", () => {
     showView("creditos");
     document.querySelectorAll(".nav-item[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === "creditos"));
@@ -3632,7 +3633,14 @@ async function renderFinanzasCharts(datos) {
 }
 
 /* ================= ÓRDENES ================= */
-let ordenesFiltro = null; // null (todas) | "activas" | "entregadas"
+let ordenesFiltro = null; // null (todas) | "activas" | "entregadas" | "sin-cobrar"
+const sinCobrar = (o) => o.estado === "entregado" && !o.finalizada && !o.anulada;
+function verOrdenesSinCobrar() {
+  ordenesFiltro = "sin-cobrar";
+  showView("ordenes");
+  document.querySelectorAll(".nav-item[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === "ordenes"));
+  renderOrdersList();
+}
 
 /* SYNC-7B · borrar una orden en modo nube: sin dinero → borrado suave SOLO admin, y la RPC devuelve al inventario
    los repuestos que salieron (anular_orden); cobrada → NO se borra, se anula (caja/crédito compensados), con PIN
@@ -3693,16 +3701,19 @@ async function renderOrdersList() {
 
   const entregadasMes = ordenesAll.filter(o => o.estado === "entregado" && o.entregadoEn && sameMonth(new Date(o.entregadoEn), new Date()));
   const activas = ordenesAll.filter(o => o.estado !== "entregado");
+  const porCobrar = esMecanicoCuenta() ? [] : ordenesAll.filter(sinCobrar);
 
   renderWidgetRow("ordenesWidgetRow", [
     { ic: "orden", val: activas.length, lbl: "Activas", active: ordenesFiltro === "activas", onClick: () => { ordenesFiltro = ordenesFiltro === "activas" ? null : "activas"; renderOrdersList(); } },
     { ic: "check", val: entregadasMes.length, lbl: "Entregadas este mes", active: ordenesFiltro === "entregadas", onClick: () => { ordenesFiltro = ordenesFiltro === "entregadas" ? null : "entregadas"; renderOrdersList(); } },
+    ...(porCobrar.length || ordenesFiltro === "sin-cobrar" ? [{ ic: "alerta", val: porCobrar.length, lbl: "Sin cobrar", active: ordenesFiltro === "sin-cobrar", onClick: () => { ordenesFiltro = ordenesFiltro === "sin-cobrar" ? null : "sin-cobrar"; renderOrdersList(); } }] : []),
     { ic: "lista", val: ordenesAll.length, lbl: "Total", active: ordenesFiltro === null, onClick: () => { ordenesFiltro = null; renderOrdersList(); } },
   ]);
 
   let ordenes = ordenesAll;
   if (ordenesFiltro === "activas") ordenes = activas;
   else if (ordenesFiltro === "entregadas") ordenes = entregadasMes;
+  else if (ordenesFiltro === "sin-cobrar") ordenes = porCobrar;
 
   const list = document.getElementById("ordersList");
   if (!ordenes.length) {
@@ -3724,7 +3735,7 @@ async function renderOrdersList() {
     return `
       <div class="order-row" data-id="${o.id}">
         ${foto ? `<img class="order-thumb" src="${foto}" loading="lazy" decoding="async" alt="">` : `<div class="order-thumb">🏍️</div>`}
-        <span class="pill ${o.estado}">${STAGES.find(s => s.key === o.estado)?.label ?? o.estado}${o.finalizada ? " ✓" : ""}</span>
+        <span class="pill ${o.estado}">${STAGES.find(s => s.key === o.estado)?.label ?? o.estado}${o.finalizada ? " ✓" : ""}</span>${!esMecanicoCuenta() && sinCobrar(o) ? `<span class="mant-badge due" data-sin-cobrar>Sin cobrar</span>` : ""}
         <div class="order-info">
           <div class="moto">${esc(moto ? `${moto.marca} ${moto.modelo}` : "Moto")} <span class="cliente">— ${esc(cliente?.nombre ?? "cliente")}</span></div>
           <div class="meta">placa ${esc(moto?.placa || "s/p")} · orden #${o.id}${o.citaId ? ' · <span class="mant-badge soon">📅 Desde cita</span>' : ""}</div>
@@ -3971,7 +3982,7 @@ function updateActionBar(o) {
     badge.style.display = "none";
     btnRetroceder.style.display = "inline-flex";
     btnAvanzar.style.display = "inline-flex";
-    btnAvanzar.textContent = isLast ? "Finalizar trabajo y guardar registro" : "Avanzar a la siguiente etapa →";
+    btnAvanzar.textContent = isLast ? textoFinalizar(o).boton : "Avanzar a la siguiente etapa →";
   }
 }
 
@@ -3995,6 +4006,71 @@ function renderStageTracker(estado, finalizada) {
       toast(`Etapa: ${STAGES[i].label}`);
       openOrder(o.id);
     });
+  });
+}
+
+/* 3.17.1 (pedido 12) · EL COBRO DE UNA ORDEN, SIN ENGAÑOS
+   Antes, con la orden YA finalizada seguían editables «Tipo de cobro» y «¿Abonó algo?»: solo cambiaban datos de este teléfono, la
+   pantalla decía «Queda debiendo L 730» y el crédito no existía (la nube la había cobrado de contado). Ahora:
+     · finalizada → solo lectura, con lo que registró la NUBE; si en el teléfono quedó un «crédito» que nunca existió, se dice;
+     · sin finalizar → se dice que falta, y el botón lleva escrito lo que va a pasar. */
+async function cobroDeLaOrden(o) {
+  let sinCredito = false;
+  if (o.finalizada && !o.cobroNube && o.tipoCobro === "credito" && finanzasNube()) {
+    const [creditos, ops] = await Promise.all([DB.getAll("creditos"), syncBd.outbox.todos().catch(() => null)]);
+    // con el cobro todavía en la cola (o sin poder leerla) no se afirma nada
+    sinCredito = !!ops && !ops.some((x) => x.rpc === "finalizar_orden" && x.params?.p_orden_id === o.uid) && !creditos.some((c) => c.ordenId === o.id);
+  }
+  return FinanzasCalc.cobroOrden(o, { sinCredito });
+}
+const METODO_PAGO_TXT = { efectivo: "efectivo", transferencia: "transferencia", tarjeta: "tarjeta" };
+function htmlCobroRegistrado(c, o) {
+  const metodo = METODO_PAGO_TXT[c.metodo] || c.metodo;
+  const linea = c.tipo === "credito"
+    ? `💳 Crédito · abonó <b>${money(c.abono)}</b>${c.abono > 0 ? ` en ${esc(metodo)}` : ""} · quedó debiendo <b>${money(c.saldo)}</b>`
+    : `💵 Contado · <b>${money(c.total)}</b> en ${esc(metodo)}`;
+  return `<div class="card" data-cobro-registrado="${c.tipo}">
+        <h4 class="font-display" style="font-size:0.95rem; margin-bottom:0.4rem;">Cobro registrado</h4>
+        <p style="margin:0 0 0.4rem;">${linea}</p>
+        ${c.tipo === "credito" ? `<p class="hint" style="margin:0;">Los pagos siguientes se anotan en Créditos.</p>` : ""}
+        ${c.perdido ? `<p class="aviso-cobro" data-cobro-perdido>⚠ En este teléfono se marcó «Crédito» con abono de ${money(c.perdido.abono)} después de cobrarla. Ese crédito no se registró: la caja tiene ${money(c.total)}.
+          ${c.perdido.saldo > 0 ? `Si el cliente todavía debe ${money(c.perdido.saldo)}, corrige la orden y cóbrala a crédito.` : ""}</p>` : ""}
+        ${puedeCorregirOrdenCobrada(o) ? `<button type="button" class="btn ghost small" id="btnCobroCorregir">✏️ ¿Se cobró mal? Corregir</button>` : ""}
+      </div>`;
+}
+/* Lo que hará «Finalizar», en palabras: en el botón y otra vez, con los montos, al confirmar. */
+function textoFinalizar(o) {
+  const c = FinanzasCalc.cobroOrden({ ...o, finalizada: false });
+  if (!(c.total > 0)) return { boton: "Finalizar trabajo sin cobro", aviso: "Esta orden no tiene nada que cobrar. Se cierra sin mover la caja." };
+  if (c.tipo === "contado") return { boton: `Cobrar ${money(c.total)} de contado y finalizar`,
+    aviso: `El cliente pagó TODO: ${money(c.total)} en ${METODO_PAGO_TXT[o.metodoPago] || "efectivo"}. Ese dinero entra a la caja. Si queda debiendo algo, cancela y elige «Crédito».` };
+  if (!(c.saldo > 0)) return { boton: `Cobrar ${money(c.total)} y finalizar`, aviso: `El abono cubre todo el total: entran ${money(c.abono)} a la caja y no queda saldo.` };
+  return { boton: c.abono > 0 ? `Registrar abono de ${money(c.abono)} y crédito de ${money(c.saldo)}` : `Registrar crédito de ${money(c.saldo)}`,
+    aviso: c.abono > 0 ? `Entran ${money(c.abono)} a la caja y el cliente queda debiendo ${money(c.saldo)} en Créditos.` : `No entra dinero a la caja. El cliente queda debiendo ${money(c.saldo)} en Créditos.` };
+}
+function pintarBotonFinalizar(o) { document.getElementById("btnAvanzar").textContent = textoFinalizar(o).boton; }
+function conectarCobroEntrega(o, total) {
+  document.getElementById("entregaMetodoPago").addEventListener("change", (e) => {
+    updateOrder(o.id, ord => { ord.metodoPago = e.target.value; });
+  });
+  document.getElementById("entregaTipoCobro").querySelectorAll(".seg-opt").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const tipo = btn.dataset.tipo;
+      const ord = await updateOrder(o.id, x => { x.tipoCobro = tipo; });
+      renderStageContent(ord); updateActionBar(ord);
+    });
+  });
+  document.getElementById("entregaAbono").addEventListener("input", (e) => {
+    const abono = Number(e.target.value) || 0;
+    document.getElementById("entregaSaldo").textContent = money(Math.max(0, total - abono));
+    pintarBotonFinalizar({ ...o, tipoCobro: "credito", abonoInicial: abono });
+    document.getElementById("entregaAbonoMetodoBox").style.display = abono > 0 ? "block" : "none";
+  });
+  document.getElementById("entregaAbono").addEventListener("change", (e) => {
+    updateOrder(o.id, ord => { ord.abonoInicial = Number(e.target.value) || 0; });
+  });
+  document.getElementById("entregaAbonoMetodo").addEventListener("change", (e) => {
+    updateOrder(o.id, ord => { ord.abonoMetodo = e.target.value; });
   });
 }
 
@@ -4073,13 +4149,15 @@ async function renderStageContent(o) {
   } else if (o.estado === "entregado") {
     const total = (o.items || []).reduce((s, it) => s + it.cantidad * it.precio, 0);
     const esCredito = o.tipoCobro === "credito";
+    const cobro = await cobroDeLaOrden(o);
     const garantiaDias = o.garantiaDias ?? 30;
     const venceEn = o.entregadoEn ? o.entregadoEn + garantiaDias * 86400000 : null;
     const vigente = !venceEn || Date.now() <= venceEn;
     const fechaVence = venceEn ? FechaNegocio.fecha(venceEn) : "—";
-    el.innerHTML = `
+    el.innerHTML = (cobro.registrado ? htmlCobroRegistrado(cobro, o) : `
       <div class="card">
-        <h4 class="font-display" style="font-size:0.95rem; margin-bottom:0.4rem;">Entregada</h4>
+        <h4 class="font-display" style="font-size:0.95rem; margin-bottom:0.4rem;">Entregada · falta registrar el cobro</h4>
+        <p class="aviso-cobro" data-cobro-pendiente role="status">⚠ Todavía no hay nada en la caja ni en Créditos. Elige cómo pagó y toca el botón de abajo.</p>
         <p style="color:var(--text-muted); margin-bottom:0.6rem;">Total a cobrar: <b style="color:var(--text);">${money(total)}</b>. Imprime la factura con el botón de abajo antes de despedir al cliente.</p>
         <label>Tipo de cobro</label>
         <div class="seg-toggle" id="entregaTipoCobro" style="max-width:320px;">
@@ -4106,9 +4184,9 @@ async function renderStageContent(o) {
             </select>
           </div>
           <div class="saldo-aviso" style="max-width:320px;"><span>Queda debiendo</span><b id="entregaSaldo">${money(Math.max(0, total - (o.abonoInicial || 0)))}</b></div>
-          <p class="hint" style="margin:0;">Al finalizar el trabajo se creará la factura pendiente en Créditos.</p>
+          <p class="hint" style="margin:0;">El crédito y el abono se registran al tocar el botón de abajo; antes no.</p>
         </div>
-      </div>
+      </div>`) + `
       <div class="card" style="margin-top:1rem;">
         <h4 class="font-display" style="font-size:0.95rem; margin-bottom:0.4rem;">Garantía</h4>
         <div class="field-row" style="grid-template-columns:1fr 1fr;">
@@ -4121,27 +4199,8 @@ async function renderStageContent(o) {
         </div>
         <button class="btn wa small" id="btnEnviarGarantiaWA" style="margin-top:0.4rem;">Enviar nota de garantía por WhatsApp</button>
       </div>`;
-    document.getElementById("entregaMetodoPago").addEventListener("change", (e) => {
-      updateOrder(o.id, ord => { ord.metodoPago = e.target.value; });
-    });
-    document.getElementById("entregaTipoCobro").querySelectorAll(".seg-opt").forEach(btn => {
-      btn.addEventListener("click", async () => {
-        const tipo = btn.dataset.tipo;
-        const ord = await updateOrder(o.id, x => { x.tipoCobro = tipo; });
-        renderStageContent(ord);
-      });
-    });
-    document.getElementById("entregaAbono").addEventListener("input", (e) => {
-      const abono = Number(e.target.value) || 0;
-      document.getElementById("entregaSaldo").textContent = money(Math.max(0, total - abono));
-      document.getElementById("entregaAbonoMetodoBox").style.display = abono > 0 ? "block" : "none";
-    });
-    document.getElementById("entregaAbono").addEventListener("change", (e) => {
-      updateOrder(o.id, ord => { ord.abonoInicial = Number(e.target.value) || 0; });
-    });
-    document.getElementById("entregaAbonoMetodo").addEventListener("change", (e) => {
-      updateOrder(o.id, ord => { ord.abonoMetodo = e.target.value; });
-    });
+    if (!cobro.registrado) conectarCobroEntrega(o, total);
+    document.getElementById("btnCobroCorregir")?.addEventListener("click", () => document.getElementById("btnCorregirOrden").click());
     document.getElementById("garantiaDiasInput").addEventListener("change", async (e) => {
       const dias = Number(e.target.value) || 0;
       const ord = await updateOrder(o.id, x => { x.garantiaDias = dias; });
@@ -4762,7 +4821,7 @@ document.getElementById("btnVolverOrdenes").addEventListener("click", async () =
    creación del crédito fallaba la orden quedaba cerrada, el cliente debiendo, y
    ni un solo registro de esa deuda en el sistema. */
 alHacerClicUnaVez(document.getElementById("btnAvanzar"), async () => {
-  const o = await DB.get("ordenes", currentOrderId);
+  let o = await DB.get("ordenes", currentOrderId);
   const idx = STAGES.findIndex(s => s.key === o.estado);
   /* El mecánico va por su propio carril: un paso, el que le toca, y jamás
      hasta "entregado". Sale antes de llegar al bloque de cobro. */
@@ -4780,6 +4839,18 @@ alHacerClicUnaVez(document.getElementById("btnAvanzar"), async () => {
       openOrder(o.id);
       return;
     }
+    /* 3.17.1 (pedido 12): el abono que se ve en pantalla es el que se cobra, aunque su «change» todavía no haya terminado de guardarse;
+       y nada se cobra sin leer antes el monto. «Contado» es lo que sale elegido: jamás se registra por omisión. */
+    const campoAbono = document.getElementById("entregaAbono");
+    if (campoAbono && o.tipoCobro === "credito") {
+      const abonoEscrito = Number(campoAbono.value) || 0;
+      if (abonoEscrito < 0) { toast("El abono no puede ser negativo", "off"); return; }
+      if (abonoEscrito !== (Number(o.abonoInicial) || 0)) o = await updateOrder(o.id, x => { x.abonoInicial = abonoEscrito; });
+      const tope = (o.items || []).reduce((s, it) => s + it.cantidad * it.precio, 0);
+      if (abonoEscrito > tope + 0.01) { toast(`El abono no puede ser mayor al total (${money(tope)})`, "off"); return; }
+    }
+    const t = textoFinalizar(o);
+    if (!(await showConfirm(t.aviso, { titulo: "Registrar el cobro de la orden #" + o.id, textoOk: "Sí, registrar", textoCancelar: "Volver" }))) return;
 
     const total = (o.items || []).reduce((s, it) => s + it.cantidad * it.precio, 0);
     // costo sellado al agregar cada repuesto; el inventario solo se consulta
@@ -8046,13 +8117,14 @@ async function renderFinanzas() {
     <button type="button" class="widget-card ${loc.porCobrar > 0 ? "tint-amber" : ""}" id="cardCuentasPorCobrar" data-fin="por-cobrar" style="text-align:left; font-family:inherit; cursor:pointer;">
       <span class="eyebrow">Por cobrar</span><span class="big">${money(loc.porCobrar)}</span><span class="sub">Saldo vivo de ${creditosPendientes.length} crédito${creditosPendientes.length === 1 ? "" : "s"} · no es dinero cobrado</span>
     </button>
-    <div class="widget-card ${loc.entregadoSinCobrar > 0 ? "tint-amber" : ""}" data-fin="entregado-sin-cobrar"><span class="eyebrow">Entregado sin cobrar</span><span class="big">${money(loc.entregadoSinCobrar)}</span><span class="sub">${loc.ordenesEntregadasSinCobrar} orden${loc.ordenesEntregadasSinCobrar === 1 ? "" : "es"} entregada${loc.ordenesEntregadasSinCobrar === 1 ? "" : "s"} sin cobro ni crédito</span></div>
+    <button type="button" class="widget-card ${loc.entregadoSinCobrar > 0 ? "tint-amber" : ""}" data-fin="entregado-sin-cobrar" id="cardFinSinCobrar" style="text-align:left; font-family:inherit; cursor:pointer;"><span class="eyebrow">Entregado sin cobrar</span><span class="big">${money(loc.entregadoSinCobrar)}</span><span class="sub">${loc.ordenesEntregadasSinCobrar} orden${loc.ordenesEntregadasSinCobrar === 1 ? "" : "es"} entregada${loc.ordenesEntregadasSinCobrar === 1 ? "" : "s"} sin cobro ni crédito · toca para verlas</span></button>
     ${srv.ok ? `
     <div class="widget-card" data-fin="facturado"><span class="eyebrow" style="color:var(--text-faint);">Facturado en el rango</span><span class="big">${money(srv.datos.facturado)}</span><span class="sub">TPV + órdenes cerradas + créditos, sin anuladas ni devoluciones</span></div>
     <div class="widget-card tint-red" data-fin="costo-repuestos"><span class="eyebrow">Costo de repuestos</span><span class="big">${money(srv.datos.costo_repuestos)}</span><span class="sub">Costo HISTÓRICO sellado en cada renglón (no el costo actual del inventario)</span></div>
     <div class="widget-card ${srv.datos.utilidad_bruta >= 0 ? "tint-green" : "tint-red"}" data-fin="utilidad-bruta"><span class="eyebrow">Utilidad bruta</span><span class="big">${money(srv.datos.utilidad_bruta)}</span><span class="sub">Facturado − costo de repuestos${srv.datos.margen_bruto_pct != null ? ` · margen ${Number(srv.datos.margen_bruto_pct).toFixed(1)}%` : ""} · la mano de obra no tiene costo registrado${srv.datos.renglones_sin_costo ? ` · ${srv.datos.renglones_sin_costo} renglón${srv.datos.renglones_sin_costo === 1 ? "" : "es"} sin costo conocido` : ""}</span></div>`
     : `${tarjetaServidor("Facturado en el rango")}${tarjetaServidor("Costo de repuestos")}${tarjetaServidor("Utilidad bruta")}`}
   `;
+  document.getElementById("cardFinSinCobrar").addEventListener("click", verOrdenesSinCobrar);
   ["cardCuentasPorCobrar"].forEach(id => {
     document.getElementById(id).addEventListener("click", () => {
       showView("creditos");
@@ -8369,35 +8441,78 @@ alHacerClicUnaVez(document.getElementById("btnGuardarMovimiento"), async () => {
   renderDashboard();
 });
 
-document.getElementById("btnImprimirCierre").addEventListener("click", async () => {
-  const ventana = abrirVentanaImpresion(); // sincrónico, antes del await de abajo
-  // 3.15: la caja del DÍA EMPRESARIAL de Honduras (antes UTC: desde las 18:00 el cierre imprimía el día siguiente, vacío)
-  const hoyStr = FechaNegocio.hoy();
-  const movsHoy = (await DB.getAll("caja_movimientos")).filter(m => FechaNegocio.diaDe(m.fechaISO) === hoyStr).sort((a, b) => a.fechaISO.localeCompare(b.fechaISO));
-
-  if (!movsHoy.length) { ventana?.close(); toast("No hay movimientos registrados hoy todavía", "off"); return; }
-
-  document.getElementById("cierreFecha").textContent = FechaNegocio.dia(hoyStr, { day: "2-digit", month: "long", year: "numeric" });
-  document.getElementById("cierreItems").innerHTML = movsHoy.map(m => `
+/* 3.17.1 (pedido 13) · CIERRE DE CAJA DE CUALQUIER DÍA. Antes solo se podía imprimir el de hoy. No se guarda aparte: sale siempre de los
+   movimientos de ese DÍA EMPRESARIAL de Honduras (FinanzasCalc.cierre), así que el de ayer o el de hace un mes están siempre. */
+let cierreActual = null;
+const METODO_CIERRE = [["efectivo", "Efectivo"], ["transferencia", "Transferencia"], ["tarjeta", "Tarjeta"]];
+const diaCierreTexto = (dia) => FechaNegocio.dia(dia, { day: "2-digit", month: "long", year: "numeric" });
+let cierreTurno = 0;
+async function pintarCierre(dia) {
+  const turno = ++cierreTurno;
+  // mientras se calcula no hay cierre que imprimir: jamás sale el del día anterior con la fecha nueva
+  cierreActual = null;
+  document.getElementById("btnImprimirCierre").disabled = document.getElementById("btnEnviarCierre").disabled = true;
+  const c = FinanzasCalc.cierre(await DB.getAll("caja_movimientos"), dia, FechaNegocio);
+  if (turno !== cierreTurno) return;   // eligió otro día mientras tanto
+  cierreActual = c;
+  const hoy = FechaNegocio.hoy();
+  document.getElementById("cierreDiaInput").value = dia;
+  document.querySelectorAll("#cierreDias [data-cierre-dia]").forEach((b) => b.classList.toggle("active", FechaNegocio.sumarDias(hoy, Number(b.dataset.cierreDia)) === dia));
+  const fila = (txt, val, fuerte) => `<div style="display:flex; justify-content:space-between; gap:0.8rem; padding:0.2rem 0;${fuerte ? " font-weight:700;" : ""}"><span>${esc(txt)}</span><span>${money(val)}</span></div>`;
+  const hay = c.movs.length > 0;
+  document.getElementById("btnImprimirCierre").disabled = document.getElementById("btnEnviarCierre").disabled = !hay;
+  document.getElementById("cierreVista").innerHTML = `<p style="font-weight:700; margin:0.8rem 0 0.4rem;" data-cierre-titulo>${esc(diaCierreTexto(dia))}</p>` + (hay ? `
+    ${c.porCategoria.map((x) => fila(x.categoria, x.monto)).join("")}
+    <hr style="border:0; border-top:1px solid var(--line); margin:0.4rem 0;">
+    ${fila("Ingresos", c.ingresos, true)}
+    ${c.devuelto ? fila("Devoluciones y anulados", -c.devuelto) : ""}
+    ${c.egresos ? fila("Egresos", -c.egresos) : ""}
+    ${fila("Neto del día", c.neto, true)}
+    <hr style="border:0; border-top:1px solid var(--line); margin:0.4rem 0;">
+    ${METODO_CIERRE.filter(([k]) => c.porMetodo[k]).map(([k, t]) => fila("Cobrado en " + t.toLowerCase(), c.porMetodo[k])).join("")}
+    ${c.apertura ? fila("Apertura de caja", c.apertura) : ""}
+    ${fila("Efectivo que debe haber en caja", c.efectivoEnCaja, true)}
+    <details style="margin-top:0.6rem;"><summary style="cursor:pointer; min-height:44px; display:flex; align-items:center;">Ver los ${c.movs.length} movimientos</summary>
+      ${c.movs.map((m) => `<div style="display:flex; justify-content:space-between; gap:0.8rem; font-size:0.85rem; padding:0.25rem 0;"><span>${FechaNegocio.hora(m.fechaISO)} · ${esc(m.categoria || "")}${m.descripcion ? " · " + esc(m.descripcion) : ""}</span><span style="white-space:nowrap;">${m.tipo === "ingreso" ? "" : "−"}${money(m.monto)}</span></div>`).join("")}
+    </details>` : `<p class="hint" data-cierre-vacio>No hay movimientos de caja ese día.</p>`);
+}
+function textoCierre(c) {
+  return [`*ENTIMOTORS · Cierre de caja*`, diaCierreTexto(c.dia), "",
+    ...c.porCategoria.map((x) => `${x.categoria}: ${money(x.monto)}`), "",
+    `*Ingresos: ${money(c.ingresos)}*`,
+    ...(c.devuelto ? [`Devoluciones y anulados: ${money(-c.devuelto)}`] : []), ...(c.egresos ? [`Egresos: ${money(-c.egresos)}`] : []),
+    `*Neto del día: ${money(c.neto)}*`, "",
+    ...METODO_CIERRE.filter(([k]) => c.porMetodo[k]).map(([k, t]) => `${t}: ${money(c.porMetodo[k])}`),
+    ...(c.apertura ? [`Apertura de caja: ${money(c.apertura)}`] : []), `Efectivo que debe haber en caja: ${money(c.efectivoEnCaja)}`].join("\n");
+}
+document.getElementById("btnCierreCaja").addEventListener("click", async () => {
+  document.getElementById("cierreDiaInput").max = FechaNegocio.hoy();
+  document.getElementById("modalCierre").classList.add("active");
+  await pintarCierre(FechaNegocio.hoy());
+});
+document.getElementById("btnCerrarCierre").addEventListener("click", () => document.getElementById("modalCierre").classList.remove("active"));
+document.querySelectorAll("#cierreDias [data-cierre-dia]").forEach((b) => b.addEventListener("click", () => pintarCierre(FechaNegocio.sumarDias(FechaNegocio.hoy(), Number(b.dataset.cierreDia)))));
+document.getElementById("cierreDiaInput").addEventListener("change", (e) => { if (e.target.value) pintarCierre(e.target.value); });
+// sin número: WhatsApp pregunta a quién mandarlo. El texto ya está armado, así que se abre dentro del mismo toque.
+document.getElementById("btnEnviarCierre").addEventListener("click", () => {
+  if (cierreActual?.movs.length) window.open(`https://wa.me/?text=${encodeURIComponent(textoCierre(cierreActual))}`, "_blank");
+});
+document.getElementById("btnImprimirCierre").addEventListener("click", () => {
+  const c = cierreActual;
+  if (!c?.movs.length) return;
+  const ventana = abrirVentanaImpresion();
+  document.getElementById("cierreFecha").textContent = diaCierreTexto(c.dia);
+  document.getElementById("cierreItems").innerHTML = c.movs.map(m => `
     <tr>
       <td>${FechaNegocio.hora(m.fechaISO)}</td>
       <td>${m.tipo === "ingreso" ? "Ingreso" : "Egreso"}</td>
       <td>${esc(m.categoria)}</td>
       <td class="num">${money(m.monto)}</td>
     </tr>`).join("");
-
-  const ingresos = movsHoy.filter(m => m.tipo === "ingreso").reduce((s, m) => s + m.monto, 0);
-  const egresos = movsHoy.filter(m => m.tipo === "egreso").reduce((s, m) => s + m.monto, 0);
-  document.getElementById("cierreIngresos").textContent = money(ingresos);
-  document.getElementById("cierreEgresos").textContent = money(egresos);
-  document.getElementById("cierreNeto").textContent = money(ingresos - egresos);
-
-  const metodos = ["efectivo", "transferencia", "tarjeta"];
-  document.getElementById("cierrePorMetodo").innerHTML = metodos.map(met => {
-    const total = movsHoy.filter(m => m.tipo === "ingreso" && m.metodoPago === met).reduce((s, m) => s + m.monto, 0);
-    return `<div style="display:flex; justify-content:space-between; font-size:0.9rem;"><span>${met[0].toUpperCase() + met.slice(1)}</span><span>${money(total)}</span></div>`;
-  }).join("");
-
+  for (const [id, v] of [["cierreApertura", c.apertura], ["cierreIngresos", c.ingresos], ["cierreDevuelto", c.devuelto], ["cierreEgresos", c.egresos], ["cierreNeto", c.neto], ["cierreEfectivo", c.efectivoEnCaja]])
+    document.getElementById(id).textContent = money(v);
+  document.getElementById("cierrePorMetodo").innerHTML = METODO_CIERRE.map(([k, t]) =>
+    `<div style="display:flex; justify-content:space-between; font-size:0.9rem;"><span>${t}</span><span>${money(c.porMetodo[k])}</span></div>`).join("");
   imprimirPlantilla("cierreCajaPrint", "print-cierre", ventana);
 });
 

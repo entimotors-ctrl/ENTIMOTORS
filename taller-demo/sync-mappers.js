@@ -327,7 +327,7 @@
       select: "*,orden_items(id,inventario_id,tipo,nombre,cantidad,precio,costo_unitario,costo_estimado,cantidad_aplicada,aplicada_legado,creado_en)",
       // 3.15 (Bloque 2): el estado del presupuesto lo decide SOLO el servidor (decidir_presupuesto_orden / convertir / finalizar): nunca sube
       // por el CRUD y una aprobación sin confirmar jamás se pinta como aprobada.
-      soloServidor: ["finalizada", "anulada", "finalizadoEn", "entregadoEn", "presupuestoEstado", "aprobadoEn", "rechazadoEn", "aprobacionVia", "fotosNube"],
+      soloServidor: ["finalizada", "anulada", "finalizadoEn", "entregadoEn", "presupuestoEstado", "aprobadoEn", "rechazadoEn", "aprobacionVia", "fotosNube", "cobroNube"],
       columnas: ["estado", "falla", "diagnostico", "reparacion_notas", "calidad_checklist",
         "mecanico", "mecanico_id", "origen_trabajo", "km_salida", "garantia_dias"],
       tiempos: [],
@@ -363,6 +363,8 @@
         // SYNC-8: fechas de cobro/entrega (el reporte de producción las usa) solo si la fila las trae
         if (r.finalizado_en !== undefined) c.finalizadoEn = r.finalizado_en ? new Date(r.finalizado_en).getTime() : null;
         if (r.entregado_en !== undefined) c.entregadoEn = r.entregado_en ? new Date(r.entregado_en).getTime() : null;
+        // 3.17.1 (pedido 12): cómo la cobró la NUBE (finalizar_orden). Solo baja: lo elegido en el teléfono sigue en tipoCobro/abonoInicial.
+        if (r.tipo_cobro !== undefined) c.cobroNube = r.tipo_cobro ? { tipo: r.tipo_cobro, metodo: r.metodo_pago || "efectivo", abono: Number(r.abono_inicial) || 0, abonoMetodo: r.abono_metodo || "efectivo" } : null;
         if (r.presupuesto_estado !== undefined) {
           c.presupuestoEstado = r.presupuesto_estado || "pendiente";
           c.aprobadoEn = r.aprobado_en ? new Date(r.aprobado_en).getTime() : null;
