@@ -229,6 +229,7 @@
 
   /* ---------------- cola offline (bd.blobs, sync-db.js) ---------------- */
   /** Encola una foto pendiente. NUNCA base64: se guarda el Blob tal cual. o = {ordenUid | trabajoUid, blob, destino?, esperaOp?}.
+      operationId = id propio y repetible (fotos viejas del teléfono, fotos-migrar.js); migrada = la copia local sigue en la orden hasta ligarla.
       esperaOp = op_id del outbox que tiene que haberse enviado antes (el trabajo rápido, que todavía no existe en la nube). */
   function encolar(bd, o) {
     var destino = o.destino || "orden", d = DESTINOS[destino];
@@ -236,7 +237,7 @@
     var uid = destino === "trabajo_rapido" ? o.trabajoUid : o.ordenUid;
     if (!uid) throw new Error("La foto no tiene a qué registro ligarse");
     var registro = {
-      entidad: d.entidad, uid: uid, destino: destino, esperaOp: o.esperaOp || null, operation_id: uuid(), estado: "pendiente",
+      entidad: d.entidad, uid: uid, destino: destino, esperaOp: o.esperaOp || null, operation_id: o.operationId || uuid(), migrada: !!o.migrada, estado: "pendiente",
       archivo: o.blob, nombre_archivo: o.nombreArchivo || (uuid() + ".jpg"),
       creado_en: Date.now(), intentos: 0,
     };

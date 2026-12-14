@@ -507,7 +507,7 @@ describe("SYNC-8 · conflictos, ítems de orden y campos del servidor (mappers r
     const f = M.fusionarLocal({ items: [{ uid: "i1" }, { nombre: "solo local", cantidad: 1, precio: 1 }] }, c);
     assert.deepEqual(J(f.items.map((x) => x.uid || x.nombre)), ["i1", "i2", "solo local"]);
     // 3.15 (Bloque 8 · F): + fotosNube — las fotos del mecánico se BAJAN para mostrarlas en el Taller y jamás suben por el CRUD
-    assert.deepEqual(J(M.soloServidor), ["finalizada", "anulada", "finalizadoEn", "entregadoEn", "presupuestoEstado", "aprobadoEn", "rechazadoEn", "aprobacionVia", "fotosNube"]);
+    assert.deepEqual(J(M.soloServidor), ["finalizada", "anulada", "finalizadoEn", "entregadoEn", "presupuestoEstado", "aprobadoEn", "rechazadoEn", "aprobacionVia", "fotosNube", "fotosPresupuestoNube", "cobroNube"]);
     assert.ok(!M.columnas.includes("fotosNube") && !M.columnas.includes("fotos"), "las fotos de la nube no suben por el CRUD del Taller");
     assert.ok(!M.columnas.includes("items") && !M.columnas.some((x) => /precio|costo|finaliz/.test(x)), "nada de ítems ni dinero sube por el CRUD");
     // mecánico: nunca precio ni costo

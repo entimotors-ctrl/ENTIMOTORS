@@ -194,7 +194,8 @@ describe("SYNC-9 · rutas y contrato", () => {
     const app = leer("taller-demo/app.js");
     const avance = /async function encolarAvanceTecnico[\s\S]*?\n}\n/.exec(app)[0];
     assert.ok(!/\bfotos\s*:/.test(avance), "encolarAvanceTecnico no incluye fotos");
-    assert.match(app, /encolarRpc\("agregar_foto_orden", \{ p_orden_id: registro\.uid, p_path: path/);
+    // 3.17.1: la RPC sale del destino de la foto (evidencia del mecánico, Taller o trabajo rápido)
+    assert.match(app, /destino === "orden" \? \["agregar_foto_orden", \{ p_orden_id: uid, p_path: path, p_device \}\]/);
     assert.match(app, /op_id: registro\.operation_id/);
     const sql = leer("taller-demo/supabase/sync/sync-9-fotos.sql");
     assert.match(sql, /COALESCE\(fotos, '\[\]'::jsonb\) \|\| jsonb_build_array\(p_path\)/, "solo agrega");

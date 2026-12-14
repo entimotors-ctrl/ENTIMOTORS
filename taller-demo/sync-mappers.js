@@ -327,7 +327,7 @@
       select: "*,orden_items(id,inventario_id,tipo,nombre,cantidad,precio,costo_unitario,costo_estimado,cantidad_aplicada,aplicada_legado,creado_en)",
       // 3.15 (Bloque 2): el estado del presupuesto lo decide SOLO el servidor (decidir_presupuesto_orden / convertir / finalizar): nunca sube
       // por el CRUD y una aprobación sin confirmar jamás se pinta como aprobada.
-      soloServidor: ["finalizada", "anulada", "finalizadoEn", "entregadoEn", "presupuestoEstado", "aprobadoEn", "rechazadoEn", "aprobacionVia", "fotosNube", "cobroNube"],
+      soloServidor: ["finalizada", "anulada", "finalizadoEn", "entregadoEn", "presupuestoEstado", "aprobadoEn", "rechazadoEn", "aprobacionVia", "fotosNube", "fotosPresupuestoNube", "cobroNube"],
       columnas: ["estado", "falla", "diagnostico", "reparacion_notas", "calidad_checklist",
         "mecanico", "mecanico_id", "origen_trabajo", "km_salida", "garantia_dias"],
       tiempos: [],
@@ -359,7 +359,8 @@
         /* 3.15 (Bloque 8): la EVIDENCIA que suben los mecánicos (rutas de Storage en ordenes.fotos, agregar_foto_orden) llega al Taller en un
            campo APARTE, de solo lectura (no está en `columnas`: nunca sube) y decidido por el servidor. Las fotos propias del Taller
            (`fotos`, en el dispositivo) no se tocan ni se mezclan. Solo rutas: nada en base64 viaja por aquí. */
-        if (r.fotos !== undefined) c.fotosNube = Array.isArray(r.fotos) ? r.fotos.filter(function (x) { return typeof x === "string" && x.length > 0 && !/^data:/i.test(x); }) : [];
+        if (r.fotos !== undefined) c.fotosNube = soloRutas(r.fotos);
+        if (r.fotos_presupuesto !== undefined) c.fotosPresupuestoNube = soloRutas(r.fotos_presupuesto);   // 3.17.1: las del presupuesto, igual
         // SYNC-8: fechas de cobro/entrega (el reporte de producción las usa) solo si la fila las trae
         if (r.finalizado_en !== undefined) c.finalizadoEn = r.finalizado_en ? new Date(r.finalizado_en).getTime() : null;
         if (r.entregado_en !== undefined) c.entregadoEn = r.entregado_en ? new Date(r.entregado_en).getTime() : null;
@@ -559,6 +560,8 @@
      registrar_trabajo_rapido por el outbox y el dueño/cajero los decide con confirmar/rechazar. Se registra para TODA cuenta de nube: RLS
      decide qué baja (el mecánico, solo los suyos; admin y cajero, todos). Lo que se muestra es el estado propio del trabajo: una venta
      confirmada que luego se anule no se cruza aquí. */
+  function soloRutas(v) { return Array.isArray(v) ? v.filter(function (x) { return typeof x === "string" && x.length > 0 && !/^data:/i.test(x); }) : []; }
+
   mappers.trabajos_rapidos = {
     entidad: "trabajos_rapidos", tabla: "trabajos_rapidos", store: "trabajos_rapidos", soloLectura: true,
     columnas: [], tiempos: [], fks: [],
@@ -567,7 +570,7 @@
       return {
         mecanicoUid: r.mecanico_id || null, mecanicoNombre: r.mecanico_nombre || "", descripcion: r.descripcion || "", precio: Number(r.precio),
         metodoPago: r.metodo_pago, placa: r.placa || "", estado: r.estado, ventaUid: r.venta_id || null, decididoEn: ms2(r.decidido_en),
-        rechazoMotivo: r.rechazo_motivo || "", ocurrioEn: ms2(r.occurred_at || r.creado_en),
+        rechazoMotivo: r.rechazo_motivo || "", ocurrioEn: ms2(r.occurred_at || r.creado_en), fotoPath: r.foto_path || null,
       };
     },
   };

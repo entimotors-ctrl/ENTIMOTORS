@@ -186,6 +186,8 @@ export function crearEntorno(opts = {}) {
       if (nombre === "app" && existe("mensajes-fijos.js") && !win.MensajesFijos) cargarRel("mensajes-fijos.js");
       // 3.16 (cambio 1): y fotos-avance.js (qué fotos del avance ya recibió el cliente)
       if (nombre === "app" && existe("fotos-avance.js") && !win.FotosAvance) cargarRel("fotos-avance.js");
+      // 3.17.1: y fotos-migrar.js (fotos del teléfono a la nube)
+      if (nombre === "app" && existe("fotos-migrar.js") && !win.FotosMigrar) cargarRel("fotos-migrar.js");
       cargarRel(ARCHIVO[nombre], nombre);
     }
   }

@@ -866,6 +866,7 @@ async function prepararModoNube(session) {
   });
   // 3.17: una entrada de mercancía que esperaba la señal ya llegó → bajar la existencia de la nube (el «+N pendiente» se va)
   syncMotor.onCambio((ev) => { if ((ev.tipo === "rpc-ok" && RPC_CITAS_MEC.includes(ev.datos?.rpc)) || (ev.tipo === "rechazada" && ev.datos?.entidad === "citas" && esMecanicoCuenta())) trasCitaMecEnviada().catch((e) => console.warn("[3.17.1] cita enviada: no se pudo poner al día la pantalla", e)); });
+  syncMotor.onCambio((ev) => { if (ev.tipo === "rpc-ok" && ev.datos?.rpc === "agregar_foto_taller") alConfirmarFoto(ev.datos.resultado); });
   syncMotor.onCambio((ev) => { if (ev.tipo === "rpc-ok" && ev.datos?.rpc === "registrar_entrada_stock") trasEntradaEnviada().catch((e) => console.warn("[3.17] entrada enviada: no se pudo poner al día la pantalla", e)); });
   /* Bootstrap (SYNC-5 sección 10): con cursor vacío, pull() pagina desde el principio. Si no hay red, sigue igual — arrancar() reintentará.
      3.15 (Bloque 7) · ARRANQUE EN CALIENTE DEL TALLER: si ESTE dispositivo ya completó la descarga inicial en una sesión anterior, la app se
@@ -897,49 +898,231 @@ async function prepararModoNube(session) {
       if (currentOrderId != null) openOrder(currentOrderId);
       if (document.getElementById("view-mi-trabajo")?.classList.contains("active")) renderMiTrabajo();
     });
-    // SYNC-6 sección 11: fotos tomadas sin conexión, encoladas en bd.blobs — se reintentan al volver la red.
-    window.addEventListener("online", () => { flushFotosPendientes(); });
-    flushFotosPendientes();
   }
+  // SYNC-6 sección 11 (3.17.1: también en el Taller): fotos tomadas sin conexión, en bd.blobs — se reintentan al abrir y al volver la red.
+  flushFotosPendientes();
 }
 
-/** Sube las fotos de órdenes que quedaron pendientes en bd.blobs (offline). Nunca lanza: mejor esfuerzo. */
-async function flushFotosPendientes() {
-  if (!syncBd || !esMecanicoCuenta() || !window.SyncFotos || !window.ENTIMOTORS_SUPABASE) return;
+/** Sube las fotos que quedaron pendientes en bd.blobs (sin señal): evidencia del mecánico, foto de su trabajo rápido y, desde 3.17.1, las de
+    avance y presupuesto del Taller. Nunca lanza: mejor esfuerzo. Una pasada a la vez; quien llega a media pasada pide otra al terminar. */
+let fotosEnCurso = null, fotosOtraVez = false, fotosReintento = null;
+function flushFotosPendientes() {
+  if (fotosEnCurso) { fotosOtraVez = true; return fotosEnCurso; }
+  fotosEnCurso = (async () => {
+    let r;
+    do { fotosOtraVez = false; r = await subirFotosUnaVez(); } while (fotosOtraVez);
+    clearTimeout(fotosReintento);
+    if (r && r.pendientes && r.detenido !== "auth" && isOnline()) fotosReintento = setTimeout(flushFotosPendientes, 30000);   // su espera creciente la lleva la cola
+    return r;
+  })().finally(() => { fotosEnCurso = null; });
+  return fotosEnCurso;
+}
+window.addEventListener("online", () => { flushFotosPendientes(); });
+async function subirFotosUnaVez() {
+  if (!syncBd || !window.SyncFotos || !window.ENTIMOTORS_SUPABASE) return null;
   try {
+    const bdFotos = syncBd;
+    if (!(await SyncFotos.pendientes(bdFotos)).length) return null;
     /* SYNC-9: mismas garantías de sesión que la cola (SYNC-8): antes de subir, el motor revalida el perfil (cuenta
        inactiva → se cierra la sesión, cero subidas) y con la sesión caducada no se sube nada. */
     const f = syncMotor ? await syncMotor.flush() : null;
-    if (f && (["auth", "cuenta-inactiva"].includes(f.omitido) || ["auth", "cuenta-inactiva", "perfil"].includes(f.detenido))) return;
-    const bdFotos = syncBd;
+    if (f && (["auth", "cuenta-inactiva"].includes(f.omitido) || ["auth", "cuenta-inactiva", "perfil"].includes(f.detenido))) return { detenido: "auth" };
     const r = await SyncFotos.procesarCola({
       bd: bdFotos, baseUrl: window.ENTIMOTORS_SUPABASE.url, anonKey: window.ENTIMOTORS_SUPABASE.anonKey,
       bucket: "entimotors-taller",
       obtenerToken: () => { const s = SupabaseCliente.sesion(); return s ? s.access_token : null; },
       refrescar: renovarSesionNube,
-      /* Ligar la foto a su orden: UNA operación solo-agregar por el outbox (dependencias, reintentos, pausa por sesión y
+      // 3.17.1: la foto de un trabajo rápido espera a que el trabajo salga de la cola (antes no existe en la nube y sería un rechazo)
+      opPendiente: async (opId) => (await bdFotos.outbox.todos()).some((o) => o.op_id === opId),
+      /* Ligar la foto: UNA operación solo-agregar por el outbox (dependencias, reintentos, pausa por sesión y
          «⚠ Por revisar» de SYNC-8), con op_id = operation_id de la foto → un reintento o un cierre a mitad nunca la
          duplica. Se llama ANTES de borrar el blob (sync-fotos.js) y la caché local la muestra ya; la nube confirma. */
       alSubirUna: async (path, registro) => {
+        const { destino, uid } = registro, p_device = await bdFotos.deviceId();
         const yaEnCola = (await bdFotos.outbox.todos()).some((o) => o.op_id === registro.operation_id);
         if (!yaEnCola) {
-          await syncMotor.encolarRpc("agregar_foto_orden", { p_orden_id: registro.uid, p_path: path, p_device: await bdFotos.deviceId() },
-            { entidad: "ordenes", uid: registro.uid, op_id: registro.operation_id });
+          const [rpc, params] = destino === "trabajo_rapido" ? ["agregar_foto_trabajo_rapido", { p_id: uid, p_path: path, p_device }]
+            : destino === "orden" ? ["agregar_foto_orden", { p_orden_id: uid, p_path: path, p_device }]
+            : ["agregar_foto_taller", { p_orden_id: uid, p_path: path, p_destino: destino, p_device }];
+          await syncMotor.encolarRpc(rpc, params, { entidad: registro.entidad, uid, op_id: registro.operation_id });
         }
-        const localId = await bdFotos.mapa.localDe(registro.uid);
+        if (registro.migrada) return;   // foto vieja: su copia sigue en la orden hasta que el servidor confirme (trasFotoLigada)
+        const localId = await bdFotos.mapa.localDe(uid);
         if (localId == null) return;
-        await bdFotos.transaccion(["ordenes"], "readwrite", async (t) => {
-          const o = await t.get("ordenes", localId);
-          if (o && !(o.fotos || []).includes(path)) { o.fotos = (o.fotos || []).concat([path]); await t.put("ordenes", o); }
+        await bdFotos.transaccion([registro.entidad], "readwrite", async (t) => {
+          const o = await t.get(registro.entidad, localId);
+          if (!o) return;
+          if (destino === "trabajo_rapido") o.fotoPath = path;
+          else if (destino !== "orden") FotosMigrar.agregarNube(o, destino, path);
+          else if (!(o.fotos || []).includes(path)) o.fotos = (o.fotos || []).concat([path]);
+          await t.put(registro.entidad, o);
         });
-        if (currentOrderId === localId) openOrder(localId);
+        if (destino === "orden" && currentOrderId === localId && document.getElementById("view-detalle")?.classList.contains("active")) openOrder(localId);
       },
     });
     // sin sesión válida la foto espera (no se pierde ni se rechaza): mismo aviso que la cola de SYNC-8
     if (r && r.detenido === "auth") toast("Tu sesión caducó: vuelve a iniciar sesión para sincronizar. Lo pendiente se conserva en este dispositivo.", "off");
-    if (r && (r.subidas || r.rechazadas)) programarChipNube();
-  } catch (e) { /* mejor esfuerzo: se reintenta en el próximo "online" o la próxima foto */ }
+    if (r && (r.subidas || r.rechazadas)) { programarChipNube(); await repintarFotosOrden(); }
+    return r;
+  } catch (e) { return null; /* mejor esfuerzo: se reintenta en el próximo "online" o la próxima foto */ }
 }
+
+/* ================= 3.17.1 · FOTOS DEL TALLER EN LA NUBE =================
+   Con cuenta de nube, una foto nueva de la orden o del presupuesto ya no se guarda en base64 en el teléfono: se comprime, entra a la cola
+   y se ve al momento desde su Blob con la marca «Subiendo…»; al ligarse (agregar_foto_taller) llega a todos los dispositivos por
+   fotosNube / fotosPresupuestoNube. Sin cuenta de nube (desarrollo) todo sigue en el dispositivo, como siempre. */
+const fotosTallerNube = () => !!syncBd && !esMecanicoCuenta() && !!window.SyncFotos && !!window.FotosMigrar;
+const fotosEnMemoria = new Map();   // ruta → Blob de una foto tomada aquí: se ve y se comparte sin esperar a la nube
+let fotosSubiendo = [];             // [{ uid, destino, path }]: en camino desde ESTE dispositivo, todavía sin confirmar
+let fotosQuitando = new Set();      // rutas cuya orden de quitar sigue en la cola: no se pintan aunque una descarga las traiga
+async function leerFotosSubiendo() {
+  if (!fotosTallerNube()) { fotosSubiendo = []; fotosQuitando = new Set(); return; }
+  const cola = (await SyncFotos.pendientes(syncBd).catch(() => [])).filter((b) => b.entidad === "ordenes" && !b.migrada);
+  fotosSubiendo = cola.map((b) => {
+    const path = SyncFotos.rutaDe(b.destino, b.uid, b.operation_id);
+    fotosEnMemoria.set(path, b.archivo);
+    return { uid: b.uid, destino: b.destino, path };
+  });
+  // ya en Storage, pero el servidor aún no la liga: una descarga en ese momento no la trae, así que se sigue contando desde la cola
+  // (las del teléfono, con uuid versión 8 de FotosMigrar.idEstable, no: su copia local sigue en la orden)
+  const ops = (await syncBd.outbox.todos().catch(() => [])).filter((op) => op.estado !== "rejected");
+  for (const op of ops) if (op.rpc === "agregar_foto_taller" && !/-8[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(op.params.p_path)) fotosSubiendo.push({ uid: op.params.p_orden_id, destino: op.params.p_destino, path: op.params.p_path });
+  fotosQuitando = new Set(ops.filter((op) => op.rpc === "quitar_foto_taller").map((op) => op.params.p_path));
+  for (const k of fotosEnMemoria.keys()) { if (fotosEnMemoria.size <= 40) break; fotosEnMemoria.delete(k); }
+}
+const estaSubiendo = (path) => fotosSubiendo.some((f) => f.path === path);
+/** Rutas de la orden en la nube para ese destino, más las que van en camino desde este dispositivo. */
+function rutasDeFotos(o, destino) {
+  const nube = ((destino === "presupuesto" ? o.fotosPresupuestoNube : o.fotosNube) || []).filter(esRutaFoto);
+  return [...new Set([...nube, ...fotosSubiendo.filter((f) => o.uid && f.uid === o.uid && f.destino === destino).map((f) => f.path)])].filter((p) => !fotosQuitando.has(p));
+}
+const urlsFirmadas = new Map();   // ruta → { url, uid, vence }: la firma dura 1 h; repintar no vuelve a pedirla ni a descargar la imagen
+async function urlDeFoto(path) {
+  if (fotosEnMemoria.has(path)) return URL.createObjectURL(fotosEnMemoria.get(path));
+  const c = urlsFirmadas.get(path);
+  if (c && c.uid === currentUser?.uid && c.vence > Date.now()) return c.url;
+  const url = await obtenerUrlFotoFirmada(path);
+  if (url) urlsFirmadas.set(path, { url, uid: currentUser?.uid, vence: Date.now() + 50 * 60000 });
+  return url;
+}
+/** Guarda en la cola las fotos elegidas en el Taller y las empieza a subir. Una que no se pueda comprimir se queda en el teléfono, como antes. */
+async function agregarFotosTaller(ordenId, files, destino) {
+  const campo = destino === "presupuesto" ? "fotosPresupuesto" : "fotos";
+  const o = await DB.get("ordenes", ordenId);
+  if (!fotosTallerNube() || !o?.uid) {
+    const urls = await Promise.all(files.map(fotoLocal));
+    await updateOrder(ordenId, (x) => { x[campo] = (x[campo] || []).concat(urls); });
+    return;
+  }
+  for (const file of files) {
+    let blob = null;
+    try { blob = (await SyncFotos.comprimir(file)).blob; } catch (e) { /* formato raro: se queda en el teléfono */ }
+    if (blob) await SyncFotos.encolar(syncBd, { ordenUid: o.uid, blob, destino });
+    else { const url = await fileToDataUrl(file); await updateOrder(ordenId, (x) => { x[campo] = (x[campo] || []).concat([url]); }); }
+  }
+  flushFotosPendientes();
+}
+/** Repinta SOLO las fotos de la orden abierta (lo que se esté escribiendo en la pantalla no se toca). Si llega otro repintado, manda el último. */
+let turnoFotos = 0;
+async function repintarFotosOrden() {
+  if (esMecanicoCuenta() || currentOrderId == null || !document.getElementById("view-detalle")?.classList.contains("active")) return;
+  const turno = ++turnoFotos, o = await DB.get("ordenes", currentOrderId);
+  if (turno !== turnoFotos || !o || !currentOrderCache || currentOrderCache.o.id !== o.id) return;
+  for (const c of ["fotos", "fotosNube", "fotosPresupuesto", "fotosPresupuestoNube"]) currentOrderCache.o[c] = o[c];
+  await renderDetalleFotos(o);
+  const caja = document.getElementById("presupuestoFotos");
+  if (caja && turno === turnoFotos && currentOrderId === o.id) { caja.outerHTML = htmlFotosPresupuesto(o); conectarFotosPresupuesto(o); }
+}
+async function quitarFotoNube(o, destino, path) {
+  if (!esAdmin()) { bloquear("Solo el administrador quita fotos ya subidas"); return; }
+  if (!(await showConfirm("La foto deja de verse en la orden en todos los dispositivos.", { titulo: "¿Quitar la foto?", textoOk: "Quitar" }))) return;
+  await syncMotor.encolarRpc("quitar_foto_taller", { p_orden_id: o.uid, p_path: path, p_destino: destino, p_device: await syncBd.deviceId() }, { entidad: "ordenes", uid: o.uid });
+  await cambiarFotosLocal(o.id, (x) => FotosMigrar.quitarNube(x, destino, path));
+  await repintarFotosOrden();
+}
+/** Cambia en la copia local de la orden solo sus listas de fotos (nada de esto sube por el CRUD). */
+function cambiarFotosLocal(ordenId, fn) {
+  return syncBd.transaccion(["ordenes"], "readwrite", async (t) => { const x = await t.get("ordenes", ordenId); if (x) { fn(x); await t.put("ordenes", x); } });
+}
+/* El servidor confirmó una foto: si era una de las guardadas en el teléfono, se cambia su copia por la ruta (y conserva la marca «ya enviada»). */
+async function trasFotoLigada(r) {
+  if (!r?.orden_id || !r.path || !fotosTallerNube()) return;
+  const id = await syncBd.mapa.localDe(r.orden_id), o = id == null ? null : await DB.get("ordenes", id);
+  if (!o) return;
+  let vieja = null;
+  for (const f of FotosMigrar.fotosLocalesPendientes([o])) if (f.destino === r.destino && r.path.endsWith("/" + (await FotosMigrar.idEstable(f)) + ".jpg")) vieja = f.dataUrl;
+  if (vieja) {
+    const llave = r.destino === "presupuesto" ? llaveFotosPresupuesto(o) : llaveFotosAvance(o), enviadas = FotosAvance.enviadasDe(llave);
+    if (enviadas.includes(FotosAvance.claveFoto(vieja))) FotosAvance.guardar(llave, FotosAvance.marcar(enviadas, [r.path]));
+  }
+  await cambiarFotosLocal(id, (x) => FotosMigrar.cambiarPorNube(x, r.destino, vieja, r.path));   // sin copia vieja, solo asegura la ruta
+  await repintarFotosOrden();
+  if (vieja && document.getElementById("view-ajustes")?.classList.contains("active") && !document.getElementById("btnSubirFotosLocales").disabled) await pintarFotosLocales();
+}
+
+/* ---- Ajustes · «Subir a la nube las fotos de este teléfono (N)» ----
+   De a 5 para no llenar el teléfono con copias. Cada foto lleva un id que sale de su contenido (FotosMigrar.idEstable): repetir, tocar dos
+   veces o cerrar a la mitad nunca la duplica. Lo que no llegue a confirmarse se queda en el teléfono y el contador lo sigue diciendo. */
+async function pintarFotosLocales() {
+  const card = document.getElementById("cardFotosLocales");
+  const n = fotosTallerNube() ? FotosMigrar.fotosLocalesPendientes(await DB.getAll("ordenes")).length : 0;
+  card.style.display = n ? "" : "none";
+  document.getElementById("fotosLocalesTexto").textContent = `${n} foto${n === 1 ? "" : "s"} de órdenes ${n === 1 ? "está" : "están"} solo en este teléfono. Súbelas para verlas en los demás y no perderlas si se daña.`;
+  document.getElementById("btnSubirFotosLocales").textContent = `Subir a la nube las fotos de este teléfono (${n})`;
+  return n;
+}
+async function subirFotosLocales(alAvanzar) {
+  const lista = FotosMigrar.fotosLocalesPendientes(await DB.getAll("ordenes"));
+  for (let i = 0; i < lista.length; i++) {
+    const f = lista[i], id = await FotosMigrar.idEstable(f), path = SyncFotos.rutaDe(f.destino, f.ordenUid, id);
+    if (alAvanzar) alAvanzar(i + 1, lista.length);
+    const o = await DB.get("ordenes", f.ordenId);
+    if (rutasDeFotos(o, f.destino).includes(path)) { await trasFotoLigada({ orden_id: f.ordenUid, path, destino: f.destino }); continue; }   // ya estaba ligada
+    const enCola = (await syncBd.blobs.todos()).find((b) => b.operation_id === id);
+    if (enCola && enCola.estado === "rechazada") await syncBd.transaccion(["blobs"], "readwrite", (t) => t.put("blobs", { ...enCola, estado: "pendiente", intentos: 0, siguiente_en: 0 }));
+    else if (!enCola && !(await syncBd.outbox.todos()).some((op) => op.op_id === id)) {
+      let blob = FotosMigrar.dataUrlABlob(f.dataUrl);
+      try { blob = (await SyncFotos.comprimir(blob)).blob; } catch (e) { /* se sube la original */ }
+      await SyncFotos.encolar(syncBd, { ordenUid: f.ordenUid, blob, destino: f.destino, operationId: id, migrada: true });
+    }
+    if (i % 5 === 4 || i === lista.length - 1) {
+      const r = await flushFotosPendientes();
+      await syncMotor.flush();
+      if (!isOnline() || r?.detenido) break;
+    }
+  }
+}
+document.getElementById("btnSubirFotosLocales")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    if (!isOnline()) { toast("Necesitas Internet para subir las fotos", "off"); return; }
+    if (!(await showConfirm("Usa datos: mejor con Wi-Fi. Puedes seguir trabajando mientras suben.", { titulo: "¿Subir las fotos a la nube?", textoOk: "Subir" }))) return;
+    await subirFotosLocales((i, n) => { btn.textContent = `Subiendo ${i} de ${n}…`; });
+    // las últimas pueden ir todavía en camino: se espera su confirmación (hasta 15 s) antes de decir cuántas quedan
+    for (let i = 0; i < 60 && isOnline(); i++) {
+      if (!fotosTrasLigar.size && !(await syncBd.outbox.todos()).some((o) => o.rpc === "agregar_foto_taller" && o.estado !== "rejected")) break;
+      await new Promise((ok) => setTimeout(ok, 250));
+    }
+    const quedan = await pintarFotosLocales();
+    toast(quedan ? `Quedan ${quedan} foto${quedan === 1 ? "" : "s"} en este teléfono: vuelve a intentarlo con buena señal` : "Fotos subidas a la nube", quedan ? "off" : undefined);
+  } catch (err) { toast("No se pudieron subir las fotos: " + (err?.message || err), "off"); } finally { btn.disabled = false; pintarFotosLocales(); }
+});
+const fotosTrasLigar = new Set();
+function alConfirmarFoto(r) {
+  const p = trasFotoLigada(r).catch((e) => console.warn("[3.17.1] foto subida: no se pudo poner al día la copia local", e)).finally(() => fotosTrasLigar.delete(p));
+  fotosTrasLigar.add(p);
+}
+/* Cualquier foto se abre en grande al tocarla. */
+document.addEventListener("click", (e) => {
+  const img = e.target.closest?.("img[data-ver-foto]");
+  if (!img || !img.src) return;
+  document.getElementById("modalFotoImg").src = img.src;
+  document.getElementById("modalFoto").classList.add("active");
+});
+document.getElementById("btnCerrarFoto")?.addEventListener("click", () => document.getElementById("modalFoto").classList.remove("active"));
+
 /* ================= 3.15 · BLOQUE 3 · ALMACENAMIENTO LOCAL: FALLO A LA VISTA =================
    Nunca se confunde con «sin Internet» (eso sigue funcionando offline). Se detiene lo que podría escribir, se explica y se
    ofrece reintentar/reabrir. Nada se borra, recrea ni limpia. */
@@ -1165,8 +1348,7 @@ async function alCambiosRemotos(cambios) {
   // 3.15 (Bloque 8): con el detalle de una orden abierto, la evidencia nueva del mecánico aparece sola (solo se repintan las FOTOS:
   // lo que la persona esté escribiendo en la orden no se toca)
   if (currentOrderId != null && document.getElementById("view-detalle")?.classList.contains("active") && cambios.some((c) => c.ent === "ordenes" || c.ent === "*")) {
-    const o = await DB.get("ordenes", currentOrderId).catch(() => null);
-    if (o) await renderDetalleFotos(o);
+    await repintarFotosOrden().catch(() => {});
   }
 }
 
@@ -3731,10 +3913,10 @@ async function renderOrdersList() {
     const moto = motoPorId.get(o.motoId);
     const cliente = clientePorId.get(o.clienteId);
     const total = (o.items || []).reduce((s, it) => s + it.cantidad * it.precio, 0);
-    const foto = (o.fotos || [])[0];
+    const foto = (o.fotos || []).find((f) => !esRutaFoto(f)), mini = foto ? null : (o.fotosNube || []).find(esRutaFoto);
     return `
       <div class="order-row" data-id="${o.id}">
-        ${foto ? `<img class="order-thumb" src="${foto}" loading="lazy" decoding="async" alt="">` : `<div class="order-thumb">🏍️</div>`}
+        ${foto ? `<img class="order-thumb" src="${foto}" loading="lazy" decoding="async" alt="">` : `<div class="order-thumb"${mini ? ` data-foto-mini="${esc(mini)}"` : ""}>🏍️</div>`}
         <span class="pill ${o.estado}">${STAGES.find(s => s.key === o.estado)?.label ?? o.estado}${o.finalizada ? " ✓" : ""}</span>${!esMecanicoCuenta() && sinCobrar(o) ? `<span class="mant-badge due" data-sin-cobrar>Sin cobrar</span>` : ""}
         <div class="order-info">
           <div class="moto">${esc(moto ? `${moto.marca} ${moto.modelo}` : "Moto")} <span class="cliente">— ${esc(cliente?.nombre ?? "cliente")}</span></div>
@@ -3746,6 +3928,7 @@ async function renderOrdersList() {
       </div>`;
   }).join("") + verMasLista("ordenes", totalOrdenes);
   conectarVerMas(list, "ordenes", renderOrdersList);
+  observarMinis(list);
   list.querySelectorAll(".order-row").forEach(row => {
     row.addEventListener("click", (e) => {
       if (e.target.closest("[data-del]")) return;
@@ -3816,22 +3999,40 @@ async function openOrder(id) {
   showView("detalle");
 }
 
-/* Las fotos del Taller son locales (base64, sin cambios de SYNC-6 — ver la cabecera de sync-mappers.js: el
-   Taller no sincroniza fotos todavía). Las de Mi Trabajo viven en Storage y NUNCA con URL pública permanente
-   (SYNC-6 sección 10): se pide una firmada, de corta duración, cada vez que se abre la orden. */
+/* Miniaturas de la lista con foto en la nube: se piden solo al acercarse a la pantalla (una lista larga no gasta datos de más). */
+const observadorMinis = typeof IntersectionObserver === "function" ? new IntersectionObserver((entradas) => {
+  for (const e of entradas) {
+    if (!e.isIntersecting) continue;
+    observadorMinis.unobserve(e.target);
+    urlDeFoto(e.target.dataset.fotoMini).then((u) => {
+      if (!u || !e.target.isConnected) return;
+      const img = new Image(); img.className = "order-thumb"; img.alt = ""; img.decoding = "async";
+      img.onload = () => e.target.replaceWith(img); img.src = u;
+    });
+  }
+}, { rootMargin: "150px" }) : null;
+function observarMinis(lista) { if (observadorMinis) { observadorMinis.disconnect(); lista.querySelectorAll("[data-foto-mini]").forEach((d) => observadorMinis.observe(d)); } }
+
+/* Las fotos de la nube viven en Storage y NUNCA con URL pública permanente (SYNC-6 sección 10): se pide una firmada, de corta duración.
+   En el Taller se juntan con las que sigan guardadas solo en este teléfono (base64, de 3.17.0 o antes). */
 async function renderDetalleFotos(o) {
   const cont = document.getElementById("detalleFotos");
   if (!esMecanicoCuenta()) {
-    // fotos tomadas en ESTE Taller (en el dispositivo) + 3.15 (Bloque 8) la evidencia que subieron los mecánicos (Storage, URL firmada)
-    const propias = (o.fotos || []).map(src => `<img src="${src}" decoding="async" alt="Foto de la orden">`).join("");
-    const nube = (o.fotosNube || []).filter(esRutaFoto);
+    await leerFotosSubiendo();
+    if (currentOrderId !== o.id) return;
+    const propias = (o.fotos || []).map(src => `<img src="${src}" decoding="async" alt="Foto de la orden" data-ver-foto>`).join("");
+    const nube = rutasDeFotos(o, "avance");
     if (!nube.length) { cont.innerHTML = propias; return; }
-    cont.innerHTML = propias + `<p class="meta" style="margin:0;" data-fotos-nube="cargando">Cargando fotos del mecánico…</p>`;
-    const ordenAhora = o.id;
-    const urls = await Promise.all(nube.map(obtenerUrlFotoFirmada));
-    if (currentOrderId !== ordenAhora) return;   // la persona ya abrió otra orden
-    cont.innerHTML = propias + (urls.filter(Boolean).map(u => `<img src="${esc(u)}" decoding="async" alt="Foto del mecánico" data-foto-nube="1">`).join("")
-      || `<p class="meta" style="margin:0;">No se pudieron cargar las ${nube.length} foto${nube.length === 1 ? "" : "s"} del mecánico (sin conexión o sin permiso).</p>`);
+    const turno = cont.dataset.turno = String(Number(cont.dataset.turno || 0) + 1);
+    if (!cont.querySelector("[data-foto-nube]") || cont.dataset.orden !== String(o.id)) cont.innerHTML = propias + `<p class="meta" style="margin:0;" data-fotos-nube="cargando">Cargando fotos…</p>`;
+    cont.dataset.orden = String(o.id);
+    const urls = await Promise.all(nube.map(urlDeFoto));
+    if (currentOrderId !== o.id || cont.dataset.turno !== turno) return;   // ya se abrió otra orden o hay un repintado más nuevo
+    const fallan = urls.filter((u) => !u).length;
+    cont.innerHTML = propias + nube.map((path, i) => !urls[i] ? "" : `<span class="foto-orden"><img src="${esc(urls[i])}" decoding="async" alt="Foto de la orden" data-foto-nube="1" data-ver-foto>${estaSubiendo(path)
+      ? `<span class="foto-subiendo">Subiendo…</span>` : esAdmin() ? `<button type="button" class="foto-quitar" data-quitar-foto-nube="${esc(path)}" aria-label="Quitar esta foto">✕</button>` : ""}</span>`).join("")
+      + (fallan ? `<p class="meta" style="margin:0;">No se pudo cargar ${fallan} foto${fallan === 1 ? "" : "s"} (sin conexión o sin permiso).</p>` : "");
+    cont.querySelectorAll("[data-quitar-foto-nube]").forEach((b) => b.addEventListener("click", () => quitarFotoNube(o, "avance", b.dataset.quitarFotoNube)));
     return;
   }
   cont.innerHTML = `<p class="meta" style="margin:0;">Cargando fotos…</p>`;
@@ -4379,7 +4580,7 @@ async function pintarAprobacion(o) {
       pintarAprobacion(await DB.get("ordenes", o.id));
     };
     // 3.16.1 (cambio 10): con fotos del presupuesto que el cliente no ha visto, se mandan junto con el texto
-    if (fotosPresupuestoNuevas(ord).length) { abrirProgresoFotos(ord, cliente, texto, ord.fotosPresupuesto, opcionesFotosPresupuesto(ord, marcarEnviado)); return; }
+    if (fotosPresupuestoNuevas(ord).length) { abrirProgresoFotos(ord, cliente, texto, fotosDelPresupuesto(ord), opcionesFotosPresupuesto(ord, marcarEnviado)); return; }
     if (!navegarWA(abrirVentanaWA(), cliente.telefono, texto)) return;
     marcarEnviado();
     toast(`WhatsApp abierto con el presupuesto para ${cliente.nombre} — falta pulsar enviar`);
@@ -4466,7 +4667,7 @@ function pintarPresupuestoModificado(o, est) {
     const { o: ord, moto, cliente } = currentOrderCache;
     const texto = textoPresupuesto(ord, moto, cliente, ref);
     const listo = () => { guardarPresupuestoComunicado(ord, ord.items); document.getElementById("presupuestoModificado")?.remove(); };
-    if (fotosPresupuestoNuevas(ord).length) { abrirProgresoFotos(ord, cliente, texto, ord.fotosPresupuesto, opcionesFotosPresupuesto(ord, listo)); return; }
+    if (fotosPresupuestoNuevas(ord).length) { abrirProgresoFotos(ord, cliente, texto, fotosDelPresupuesto(ord), opcionesFotosPresupuesto(ord, listo)); return; }
     if (!navegarWA(abrirVentanaWA(), cliente.telefono, texto)) return;
     listo();
     toast(`WhatsApp abierto con el presupuesto actualizado para ${cliente.nombre} — falta pulsar enviar`);
@@ -4478,20 +4679,22 @@ function pintarPresupuestoModificado(o, est) {
 }
 
 /* 3.16.1 (cambio 10) · fotos del presupuesto (la pieza dañada, el repuesto nuevo…) para que el cliente las vea. Van aparte de las
-   fotos del avance (o.fotosPresupuesto, en este dispositivo como las demás fotos del Taller) y se mandan con el presupuesto por el
+   fotos del avance (o.fotosPresupuesto en este dispositivo; 3.17.1: o.fotosPresupuestoNube, en la nube) y se mandan con el presupuesto por el
    menú de compartir, sin repetir las ya enviadas (marca propia «presupuesto:<orden>»). */
 const llaveFotosPresupuesto = (o) => "presupuesto:" + llaveFotosAvance(o);
-const fotosPresupuestoNuevas = (o) => FotosAvance.pendientes(o.fotosPresupuesto || [], FotosAvance.enviadasDe(llaveFotosPresupuesto(o)));
+const fotosDelPresupuesto = (o) => [...(o.fotosPresupuesto || []), ...rutasDeFotos(o, "presupuesto")];
+const fotosPresupuestoNuevas = (o) => FotosAvance.pendientes(fotosDelPresupuesto(o), FotosAvance.enviadasDe(llaveFotosPresupuesto(o)));
 function opcionesFotosPresupuesto(o, alEnviar) {
   return { llave: llaveFotosPresupuesto(o), titulo: "Presupuesto por WhatsApp", tituloCompartir: `Presupuesto de la orden #${o.id}`, archivo: `presupuesto-orden-${o.id}`, alEnviar };
 }
 function htmlFotosPresupuesto(o) {
-  const fotos = o.fotosPresupuesto || [];
+  const fotos = o.fotosPresupuesto || [], nube = rutasDeFotos(o, "presupuesto");
   return `<div id="presupuestoFotos" style="margin-top:0.9rem;">
       <b style="display:block; margin-bottom:0.2rem;">Fotos del presupuesto</b>
       <p class="hint" style="margin:0 0 0.5rem;">La pieza dañada, el repuesto nuevo… Se mandan junto con el presupuesto por WhatsApp.</p>
-      ${fotos.length ? `<div class="prog-fotos">${fotos.map((src, i) => `<div class="prog-foto"><img src="${esc(src)}" alt="Foto ${i + 1} del presupuesto">
-        <button type="button" class="btn ghost small danger" data-quitar-foto-presu="${i}" aria-label="Quitar la foto ${i + 1}" style="width:100%; border-radius:0;">Quitar</button></div>`).join("")}</div>` : ""}
+      ${fotos.length || nube.length ? `<div class="prog-fotos">${fotos.map((src, i) => `<div class="prog-foto"><img src="${esc(src)}" alt="Foto ${i + 1} del presupuesto" data-ver-foto>
+        <button type="button" class="btn ghost small danger" data-quitar-foto-presu="${i}" aria-label="Quitar la foto ${i + 1}" style="width:100%; border-radius:0;">Quitar</button></div>`).join("")}${nube.map((path, i) => `<div class="prog-foto"><img data-foto-ruta="${esc(path)}" alt="Foto ${fotos.length + i + 1} del presupuesto" data-ver-foto>
+        ${estaSubiendo(path) ? `<span class="prog-foto-estado">Subiendo…</span>` : esAdmin() ? `<button type="button" class="btn ghost small danger" data-quitar-foto-nube="${esc(path)}" aria-label="Quitar la foto ${fotos.length + i + 1}" style="width:100%; border-radius:0;">Quitar</button>` : ""}</div>`).join("")}</div>` : ""}
       <label class="btn" for="inputFotosPresupuesto" style="cursor:pointer;">📷 Fotos para el presupuesto</label>
       <input type="file" id="inputFotosPresupuesto" accept="image/*" multiple style="display:none;">
     </div>`;
@@ -4502,12 +4705,13 @@ function conectarFotosPresupuesto(o) {
   input.addEventListener("change", async (e) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
-    const urls = await Promise.all(files.map(fotoLocal));
-    await updateOrder(o.id, (x) => { x.fotosPresupuesto = (x.fotosPresupuesto || []).concat(urls); });
+    await agregarFotosTaller(o.id, files, "presupuesto");
     e.target.value = "";
     toast(files.length === 1 ? "Foto agregada al presupuesto" : `${files.length} fotos agregadas al presupuesto`);
-    openOrder(o.id);
+    await repintarFotosOrden();
   });
+  document.querySelectorAll("#presupuestoFotos img[data-foto-ruta]").forEach((img) => urlDeFoto(img.dataset.fotoRuta).then((u) => { if (u) img.src = u; }));
+  document.querySelectorAll("#presupuestoFotos [data-quitar-foto-nube]").forEach((b) => b.addEventListener("click", () => quitarFotoNube(o, "presupuesto", b.dataset.quitarFotoNube)));
   document.querySelectorAll("#presupuestoFotos [data-quitar-foto-presu]").forEach((btn) => btn.addEventListener("click", async () => {
     if (!(await showConfirm("La foto se quita del presupuesto.", { titulo: "¿Quitar la foto?", textoOk: "Quitar" }))) return;
     const i = Number(btn.dataset.quitarFotoPresu);
@@ -4769,7 +4973,8 @@ alHacerClicUnaVez(document.getElementById("btnCrearOrden"), async () => {
   }
 
   const fotoFile = document.getElementById("ordenFoto").files[0];
-  const fotos = fotoFile ? [await fotoLocal(fotoFile)] : [];
+  const fotoNube = !!fotoFile && fotosTallerNube();   // 3.17.1: con nube, la foto entra a la cola cuando la orden ya tiene identidad
+  const fotos = fotoFile && !fotoNube ? [await fotoLocal(fotoFile)] : [];
 
   const cita = citaPendienteDeConvertir;
   const id = await DB.save("ordenes", {
@@ -4786,6 +4991,7 @@ alHacerClicUnaVez(document.getElementById("btnCrearOrden"), async () => {
     creadoEn: Date.now(),
   });
   markDirty();
+  if (fotoNube) await agregarFotosTaller(id, [fotoFile], "avance").catch((e) => toast("La orden se guardó, pero la foto no: " + (e?.message || e), "off"));
 
   if (cita) {
     await DB.save("citas", { ...cita, estado: "atendida", ordenId: id, cerradaEn: Date.now() });
@@ -4958,9 +5164,8 @@ document.getElementById("inputKm").addEventListener("change", async (e) => {
    SYNC-6: en Mi Trabajo las fotos NUNCA viajan en base64 — se comprimen (máx. ~1600px, JPEG) y se suben a
    Storage; el PUT mismo es el chequeo de "¿sigue siendo mía esta orden?" (taller_sube_media, SYNC-2). Sin
    conexión se quedan en bd.blobs (encolar()) como Blob, nunca como texto, y se reintentan solas al volver la
-   red (flushFotosPendientes, más arriba) o la próxima vez que se abra esta pantalla. El Taller sigue exactamente
-   igual que siempre: base64 local, sin subir a ningún lado todavía (eso queda fuera de SYNC-6, ver
-   sync-mappers.js). */
+   red (flushFotosPendientes, más arriba) o la próxima vez que se abra esta pantalla. El Taller (3.17.1) usa la misma
+   cola: ver «FOTOS DEL TALLER EN LA NUBE». */
 document.getElementById("inputFotos").addEventListener("change", async (e) => {
   const files = Array.from(e.target.files || []);
   if (!files.length) return;
@@ -4981,10 +5186,10 @@ document.getElementById("inputFotos").addEventListener("change", async (e) => {
     openOrder(currentOrderId);
     return;
   }
-  const urls = await Promise.all(files.map(fotoLocal));
-  const o = await updateOrder(currentOrderId, ord => { ord.fotos = (ord.fotos || []).concat(urls); });
+  const ordenId = currentOrderId;
+  try { await agregarFotosTaller(ordenId, files, "avance"); } catch (err) { toast("No se pudo guardar la foto: " + (err?.message || err), "off"); }
   e.target.value = "";
-  openOrder(o.id);
+  await repintarFotosOrden();
 });
 
 /* ==== 3.15 · Bloque 2 · renglones de presupuesto (cotización y orden): tipo, precio y secciones ====
@@ -5247,7 +5452,7 @@ function textoProgreso(o, moto, cliente) {
 function llaveFotosAvance(o) { return o.uid || "local:" + o.id; }
 function fotosDeLaOrden(o) {
   // las del Taller (base64 en el dispositivo; en Mi Trabajo, rutas) + la evidencia de los mecánicos (rutas de Storage)
-  return [...(o.fotos || []), ...(o.fotosNube || []).filter(esRutaFoto)];
+  return [...(o.fotos || []), ...rutasDeFotos(o, "avance")];
 }
 
 document.getElementById("btnEnviarProgresoWA").addEventListener("click", () => {
@@ -5262,15 +5467,6 @@ document.getElementById("btnEnviarProgresoWA").addEventListener("click", () => {
 });
 
 let progresoFotos = null;   // { o, cliente, texto, fotos: [{ src, clave, enviada, archivo, error }] }
-
-function dataUrlABlob(url) {
-  const [cab, datos] = url.split(",");
-  const tipo = (cab.match(/^data:([^;,]+)/i) || [])[1] || "image/jpeg";
-  const bin = /;base64/i.test(cab) ? atob(datos) : decodeURIComponent(datos);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], { type: tipo });
-}
 
 /* 3.16.1: la misma ventana sirve para el presupuesto (cambio 10) con `opciones` = { llave, titulo, tituloCompartir, archivo, alEnviar }. */
 function abrirProgresoFotos(o, cliente, texto, fotos, opciones = {}) {
@@ -5301,9 +5497,9 @@ async function prepararArchivosProgreso(ctx) {
   await Promise.all(ctx.fotos.map(async (f, i) => {
     try {
       let blob;
-      if (/^data:/i.test(f.src)) blob = dataUrlABlob(f.src);
+      if (/^data:/i.test(f.src)) blob = FotosMigrar.dataUrlABlob(f.src);
       else {
-        const url = await obtenerUrlFotoFirmada(f.src);
+        const url = await urlDeFoto(f.src);
         if (!url) throw new Error("sin URL");
         blob = await (await fetch(url)).blob();
         const img = document.querySelector(`#progFotosLista img[data-i="${i}"]`);
@@ -9194,6 +9390,7 @@ async function renderAjustes() {
   document.getElementById("cardEmpezarDeCero").style.display = nube ? "none" : "";
   document.getElementById("cardImport313").style.display = nube && currentUser?.rol === "admin" ? "" : "none";
   if (nube && currentUser?.rol === "admin") pintarEstadoImport313();
+  pintarFotosLocales().catch(() => {});
   prepararSeguridad();
 }
 

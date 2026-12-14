@@ -75,10 +75,11 @@ for (const nav of NAVS) test(`FOTOS mecánico → Taller · ${nav}`, async () =>
     assert.equal(va.n, 1, `el Taller ve la foto del mecánico sin recargar: ${JSON.stringify(va)}`); assert.equal(va.cargadas, 1, "la imagen carga de verdad"); assert.equal(va.firmadas, true, "URL firmada");
     assert.equal(va.locales, 1, "y su propia foto local sigue");
     assert.equal(vc.n, 1, "la caja también"); assert.equal(vc.cargadas, 1);
-    // F2 · el Taller edita la orden: la evidencia de la nube NO se pisa y su foto local NO sube
+    // F2 · el Taller edita la orden: la evidencia de la nube NO se pisa y la foto guardada SOLO en el teléfono no sube por editar
+    // (3.17.1: las fotos nuevas del Taller SÍ suben, por su propia cola, y las viejas con «Subir a la nube»: b17b-fotos-app-real)
     await adm.eval(async (id) => { await updateOrder(id, (ord) => { ord.falla = "Evidencia B8 (editada)"; }); const h = Date.now() + 20000; while (Date.now() < h) { await syncMotor.sincronizar(); if (!(await syncBd.outbox.todos()).some((q) => q.estado === "pending" || q.estado === "syncing")) break; await new Promise((r) => setTimeout(r, 200)); } return true; }, idAdm, { plazoMs: 40000 });
     assert.equal(nube(`select falla from public.ordenes where id = '${o}'`)[0].falla, "Evidencia B8 (editada)");
-    assert.deepEqual(fotosNube(o), g, "la evidencia del mecánico sigue intacta en la nube (el Taller no sube ni pisa fotos)");
+    assert.deepEqual(fotosNube(o), g, "la evidencia del mecánico sigue intacta en la nube (editar la orden no pisa ni sube fotos)");
     assert.equal(Number(pila.sql(`select count(*) from storage.objects where bucket_id = 'entimotors-taller' and name like 'ordenes/${o}/%'`)), 1, "en Storage solo la del mecánico");
   } finally { await adm.cerrar(); await caja.cerrar(); await mec.cerrar(); }
   // F3 · otro mecánico no puede firmar la ruta

@@ -22,6 +22,8 @@ const SHELL = ["./", "./index.html",
   "./citas-mecanico.js?v=3.17.0",
   // 3.16 (cambio 1): qué fotos del avance ya recibió el cliente
   "./fotos-avance.js?v=3.17.0",
+  // 3.17.1: pasar a la nube las fotos de órdenes guardadas en el teléfono
+  "./fotos-migrar.js?v=3.17.0",
   // Núcleo de sincronización (SYNC-4) + mappers reales (SYNC-5) + fotos de Mi Trabajo (SYNC-6): mismo
   // motivo que la capa de Supabase, index.html los carga antes de app.js.
   "./sync-rest.js?v=3.17.0", "./sync-db.js?v=3.17.0", "./sync-engine.js?v=3.17.0", "./sync-realtime.js?v=3.17.0", "./sync-mappers.js?v=3.17.0",
