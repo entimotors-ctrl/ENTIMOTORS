@@ -865,6 +865,7 @@ async function prepararModoNube(session) {
     if (ev.tipo === "rpc-ok" && RPC_DECIDIR_TRABAJO.includes(ev.datos?.rpc)) trasDecisionEnviada(ev.datos.op_id).catch((e) => console.warn("[3.17] trabajo rápido enviado: no se pudo poner al día la pantalla", e));
   });
   // 3.17: una entrada de mercancía que esperaba la señal ya llegó → bajar la existencia de la nube (el «+N pendiente» se va)
+  syncMotor.onCambio((ev) => { if ((ev.tipo === "rpc-ok" && RPC_CITAS_MEC.includes(ev.datos?.rpc)) || (ev.tipo === "rechazada" && ev.datos?.entidad === "citas" && esMecanicoCuenta())) trasCitaMecEnviada().catch((e) => console.warn("[3.17.1] cita enviada: no se pudo poner al día la pantalla", e)); });
   syncMotor.onCambio((ev) => { if (ev.tipo === "rpc-ok" && ev.datos?.rpc === "registrar_entrada_stock") trasEntradaEnviada().catch((e) => console.warn("[3.17] entrada enviada: no se pudo poner al día la pantalla", e)); });
   /* Bootstrap (SYNC-5 sección 10): con cursor vacío, pull() pagina desde el principio. Si no hay red, sigue igual — arrancar() reintentará.
      3.15 (Bloque 7) · ARRANQUE EN CALIENTE DEL TALLER: si ESTE dispositivo ya completó la descarga inicial en una sesión anterior, la app se
@@ -3144,18 +3145,7 @@ async function renderMiTrabajo() {
 
   await renderTrabajosRapidos();
 
-  const mias = citas.filter(esTrabajoPropio).filter(c => !citaCerrada(c))
-    .sort((a, b) => `${a.fecha}${a.hora}`.localeCompare(`${b.fecha}${b.hora}`));
-  document.getElementById("miTrabajoCitas").innerHTML = mias.length ? mias.map(c => `
-    <div class="card" style="margin-bottom:0.6rem;">
-      <div style="display:flex; justify-content:space-between; gap:0.6rem; align-items:baseline;">
-        <b>${esc(nombreCliente(c.clienteId) || c.nombreTmp || "Cliente")}</b>
-        <span class="pill">${esc(citaWhenInfo(c).label)} ${esc(c.hora || "")}</span>
-      </div>
-      <div class="meta">${esc(c.motivo || "Sin motivo especificado")}</div>
-      <div class="meta">${esc(telCliente(c.clienteId) || c.telefonoTmp || "sin teléfono")}</div>
-    </div>`).join("")
-    : `<div class="card"><p style="color:var(--text-muted); margin:0;">No hay citas en este dispositivo.</p></div>`;
+  await renderCitasMecanico(citas, nombreCliente, telCliente);
 
   const abiertas = ordenes.filter(esTrabajoPropio).filter(o => o.estado !== "entregado");
   const entregadas = ordenes.filter(esTrabajoPropio).filter(o => o.estado === "entregado");
@@ -3236,6 +3226,161 @@ async function renderTrabajosRapidos(sinPull) {
     renderTrabajosRapidos(); programarChipNube();
   }));
 }
+/* 3.17.1 · CITAS DEL MECÁNICO (cambio 4). Con cuenta de nube el mecánico ve «Mis citas» o la «Agenda del taller» (hoy a 30 días, de
+   todos; el teléfono solo en las suyas y en las sin asignar: lo decide el servidor) y agenda, mueve o cancela las suyas. Todo va por la
+   cola (citas-mecanico.js → agendar/mover/cancelar_cita_mecanico): sin señal queda «pendiente de envío». Lo pendiente o rechazado se lee
+   de la cola, no del registro: una cita movida sin señal NO se reescribe en el teléfono hasta que el servidor la acepta. */
+const RPC_CITAS_MEC = ["agendar_cita_mecanico", "mover_cita_mecanico", "cancelar_cita_mecanico"];
+let filtroCitasMec = "mias";
+let citaMecEnEdicion = null;   // null = agendar; { uid } = mover esa cita
+const diaCitaMec = (iso) => (window.CitasMecanico ? CitasMecanico.etiquetaDia(iso, FechaNegocio.hoy()) : iso);
+async function renderCitasMecanico(citas, nombreCliente, telCliente) {
+  const cont = document.getElementById("miTrabajoCitas");
+  const nube = esMecanicoCuenta() && !!syncBd && !!window.CitasMecanico;
+  document.getElementById("btnAgendarCitaMec").style.display = nube ? "" : "none";
+  document.getElementById("miCitasFiltro").style.display = nube ? "" : "none";
+  document.getElementById("miTrabajoCitasTitulo").textContent = nube ? "Citas" : "Mis citas";
+  const esMia = (c) => (nube && c.esMia !== undefined ? c.esMia : esTrabajoPropio(c));
+  const abiertas = citas.filter(c => !citaCerrada(c));
+  const ops = nube ? (await syncBd.outbox.todos().catch(() => [])).filter((o) => RPC_CITAS_MEC.includes(o.rpc)) : [];
+  const opDe = (uid) => ops.filter((o) => o.uid === uid).sort((a, b) => b.seq - a.seq)[0];
+  // una cita agendada que la nube RECHAZÓ ya no está en la agenda (el barrido retira la copia provisional): se arma desde la cola para
+  // que siga a la vista con su motivo hasta que el mecánico elija otra hora o la quite. Nunca desaparece en silencio.
+  const conUid = new Set(citas.map((c) => c.uid));
+  const rechazadasSinCopia = ops.filter((o) => o.rpc === "agendar_cita_mecanico" && o.estado === "rejected" && !conUid.has(o.uid)).map((o) => ({
+    uid: o.uid, fecha: o.params.p_fecha, hora: o.params.p_hora, motivo: o.params.p_motivo, nombreTmp: o.params.p_nombre, telefonoTmp: o.params.p_telefono || "",
+    clienteId: null, mecanicoId: o.params.p_para_mi ? currentUser?.perfilId : null, mecanico: "", esMia: true }));
+  const lista = [...((!nube || filtroCitasMec === "mias") ? abiertas.filter(esMia) : abiertas), ...rechazadasSinCopia];
+  if (!lista.length) {
+    cont.innerHTML = `<div class="card"><p style="color:var(--text-muted); margin:0;">${nube && filtroCitasMec === "taller" ? "No hay citas en los próximos 30 días." : "No tienes citas pendientes."}</p></div>`;
+    return;
+  }
+  const grupos = nube ? CitasMecanico.agruparAgenda(lista.map((c) => ({ ...c, esMia: esMia(c) })), FechaNegocio.hoy())
+    : [{ etiqueta: "", citas: lista.sort((a, b) => `${a.fecha}${a.hora}`.localeCompare(`${b.fecha}${b.hora}`)) }];
+  cont.innerHTML = grupos.map((g) => `${g.etiqueta ? `<p class="meta" style="margin:0.4rem 0 0.3rem; font-weight:600;">${esc(g.etiqueta)}</p>` : ""}${g.citas.map((c) => {
+    const op = opDe(c.uid);
+    let estado = "", acciones = "";
+    if (op && op.estado === "rejected") {
+      const que = op.rpc === "agendar_cita_mecanico" ? "No se agendó" : op.rpc === "mover_cita_mecanico" ? "No se movió" : "No se canceló";
+      estado = `<span class="mant-badge due" data-estado-cita>${que}: ${esc(op.error?.mensaje || "rechazada")}</span>`;
+      acciones = op.rpc === "agendar_cita_mecanico"
+        ? `<button type="button" class="btn small" data-cita-otra-hora="${esc(c.uid)}" data-seq="${op.seq}">Elegir otra hora</button> <button type="button" class="btn small ghost" data-cita-quitar="${esc(c.uid)}" data-seq="${op.seq}">Quitar</button>`
+        : `<button type="button" class="btn small ghost" data-cita-entendido="${op.seq}">Entendido</button>`;
+    } else if (op) {
+      estado = `<span class="mant-badge soon" data-estado-cita>${op.rpc === "mover_cita_mecanico" ? `Moviendo a ${esc(diaCitaMec(op.params.p_fecha))} ${esc(op.params.p_hora)} · ` : op.rpc === "cancelar_cita_mecanico" ? "Cancelando · " : ""}pendiente de envío</span>`;
+    } else if (nube && c.puedoEditar) {
+      acciones = `<button type="button" class="btn small" data-cita-mover="${esc(c.uid)}">Mover</button> <button type="button" class="btn small ghost" data-cita-cancelar="${esc(c.uid)}">Cancelar</button>`;
+    }
+    const tel = telCliente(c.clienteId) || c.telefonoTmp || "";
+    const quien = c.mecanicoId ? (c.mecanicoId === currentUser?.perfilId ? "Tú" : (c.mecanico || "Otro mecánico")) : "Sin asignar";
+    return `<div class="card" style="margin-bottom:0.6rem;" data-cita-mec="${esc(c.uid || "")}">
+      <div style="display:flex; justify-content:space-between; gap:0.6rem; align-items:baseline; flex-wrap:wrap;">
+        <b>${esc(c.hora || "")} · ${esc(nombreCliente(c.clienteId) !== "Cliente" ? nombreCliente(c.clienteId) : (c.nombreTmp || "Cliente"))}</b>
+        <span class="pill">${nube ? esc(quien) : `${esc(citaWhenInfo(c).label)} ${esc(c.hora || "")}`}</span>
+      </div>
+      <div class="meta">${esc(c.motivo || "Sin motivo especificado")}</div>
+      ${tel ? `<div class="meta">${esc(tel)}</div>` : ""}
+      ${c.agendadaPor ? `<div class="meta">Agendada por ${esc(c.agendadaPor)}</div>` : ""}
+      ${estado ? `<div style="margin-top:0.3rem;">${estado}</div>` : ""}
+      ${acciones ? `<div style="margin-top:0.5rem; display:flex; gap:0.4rem; flex-wrap:wrap;">${acciones}</div>` : ""}
+    </div>`;
+  }).join("")}`).join("");
+  const porUid = (uid) => lista.find((c) => c.uid === uid);
+  cont.querySelectorAll("[data-cita-mover]").forEach((b) => b.addEventListener("click", () => abrirCitaMec(porUid(b.dataset.citaMover))));
+  cont.querySelectorAll("[data-cita-cancelar]").forEach((b) => b.addEventListener("click", () => cancelarCitaMec(porUid(b.dataset.citaCancelar))));
+  cont.querySelectorAll("[data-cita-entendido]").forEach((b) => b.addEventListener("click", async () => {
+    await syncMotor.descartarRechazada(Number(b.dataset.citaEntendido));
+    await bajarNube(["citas"]); renderMiTrabajo(); programarChipNube();
+  }));
+  const quitarAgendada = async (uid, seq) => {
+    await syncMotor.descartarRechazada(seq);
+    const c = porUid(uid);
+    if (c?.id != null) await syncBd.transaccion(["citas"], "readwrite", (t) => t.borrar("citas", c.id));
+    return c;
+  };
+  cont.querySelectorAll("[data-cita-quitar]").forEach((b) => b.addEventListener("click", async () => {
+    await quitarAgendada(b.dataset.citaQuitar, Number(b.dataset.seq)); renderMiTrabajo(); programarChipNube();
+  }));
+  cont.querySelectorAll("[data-cita-otra-hora]").forEach((b) => b.addEventListener("click", async () => {
+    const op = ops.find((o) => o.seq === Number(b.dataset.seq));
+    await quitarAgendada(b.dataset.citaOtraHora, Number(b.dataset.seq));
+    await renderMiTrabajo(); programarChipNube();
+    abrirCitaMec(null, op?.params);
+  }));
+}
+function abrirCitaMec(cita, previo) {
+  citaMecEnEdicion = cita ? { uid: cita.uid } : null;
+  const p = previo || {};
+  document.getElementById("citaMecTitulo").textContent = cita ? "Mover cita" : "＋ Agendar cita";
+  document.getElementById("citaMecDatos").style.display = cita ? "none" : "";
+  document.getElementById("citaMecHint").textContent = cita
+    ? `${cita.nombreTmp || "Cliente"} · ${cita.motivo || ""}. Elige la nueva fecha y hora.`
+    : "Queda en la agenda del taller. Si no hay señal, se envía sola al volver la red.";
+  document.getElementById("citaMecFecha").value = cita ? cita.fecha : (p.p_fecha || FechaNegocio.hoy());
+  document.getElementById("citaMecFecha").min = FechaNegocio.hoy();
+  document.getElementById("citaMecHora").value = cita ? cita.hora : "";
+  document.getElementById("citaMecNombre").value = p.p_nombre || "";
+  document.getElementById("citaMecTelefono").value = p.p_telefono || "";
+  document.getElementById("citaMecMotivo").value = p.p_motivo || "";
+  document.querySelectorAll("#citaMecPara .seg-opt").forEach((b) => b.classList.toggle("active", b.dataset.para === (p.p_para_mi === false ? "nadie" : "mi")));
+  document.getElementById("citaMecError").textContent = "";
+  document.getElementById("modalCitaMec").classList.add("active");
+}
+async function cancelarCitaMec(cita) {
+  if (!cita) return;
+  const motivo = await pedirMotivo("¿Cancelar la cita?");
+  if (!motivo) return;
+  try {
+    const op = CitasMecanico.cancelar({ uid: cita.uid, motivo, deviceId: await syncBd.deviceId() });
+    await syncMotor.encolarRpc(op.rpc, op.params, op.meta);
+    toast(isOnline() ? "Cancelando la cita…" : "Sin conexión: la cancelación se envía sola al volver la red");
+  } catch (e) { toast(e.message || String(e), "off"); return; }
+  await renderMiTrabajo(); programarChipNube();
+}
+document.getElementById("btnAgendarCitaMec")?.addEventListener("click", () => abrirCitaMec(null));
+document.getElementById("btnCancelarCitaMec")?.addEventListener("click", () => document.getElementById("modalCitaMec").classList.remove("active"));
+document.querySelectorAll("#citaMecPara .seg-opt").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("#citaMecPara .seg-opt").forEach((x) => x.classList.toggle("active", x === b));
+}));
+document.querySelectorAll("#miCitasFiltro .seg-opt").forEach((b) => b.addEventListener("click", () => {
+  filtroCitasMec = b.dataset.filtro;
+  document.querySelectorAll("#miCitasFiltro .seg-opt").forEach((x) => x.classList.toggle("active", x === b));
+  renderMiTrabajo();
+}));
+const btnGuardarCitaMec = document.getElementById("btnGuardarCitaMec");
+if (btnGuardarCitaMec) alHacerClicUnaVez(btnGuardarCitaMec, async () => {
+  const error = document.getElementById("citaMecError");
+  error.textContent = "";
+  if (!esMecanicoCuenta() || !syncBd || !window.CitasMecanico) { error.textContent = "Este dispositivo no está conectado a la nube del taller."; return; }
+  const fecha = document.getElementById("citaMecFecha").value, hora = document.getElementById("citaMecHora").value;
+  let op;
+  try {
+    const deviceId = await syncBd.deviceId();
+    op = citaMecEnEdicion
+      ? CitasMecanico.mover({ uid: citaMecEnEdicion.uid, fecha, hora, deviceId }, FechaNegocio.hoy())
+      : CitasMecanico.agendar({ fecha, hora, deviceId, nombre: document.getElementById("citaMecNombre").value,
+          telefono: document.getElementById("citaMecTelefono").value, motivo: document.getElementById("citaMecMotivo").value,
+          paraMi: document.querySelector("#citaMecPara .seg-opt.active")?.dataset.para !== "nadie" }, FechaNegocio.hoy());
+  } catch (e) { error.textContent = e.message; return; }
+  try {
+    if (!citaMecEnEdicion) {
+      const p = op.params;
+      await guardarProvisional("citas", op.meta.uid, { fecha: p.p_fecha, hora: p.p_hora, motivo: p.p_motivo, estado: null, confirmada: false,
+        mecanico: p.p_para_mi ? (currentUser.nombre || "") : "", mecanicoId: p.p_para_mi ? currentUser.perfilId : null,
+        nombreTmp: p.p_nombre, telefonoTmp: p.p_telefono || "", clienteId: null, agendadaPor: currentUser.nombre || "", esMia: true });
+    }
+    await syncMotor.encolarRpc(op.rpc, op.params, op.meta);
+    document.getElementById("modalCitaMec").classList.remove("active");
+    toast(isOnline() ? (citaMecEnEdicion ? "Moviendo la cita…" : "Cita agendada") : "Sin conexión: la cita se envía sola al volver la red");
+  } catch (e) { error.textContent = "No se pudo guardar la cita: " + (e.message || e); return; }
+  await renderMiTrabajo(); programarChipNube();
+});
+async function trasCitaMecEnviada() {
+  await bajarNube(["citas"]);
+  try { await syncMotor.barrer("citas"); } catch (e) { /* sin red */ }
+  if (document.getElementById("view-mi-trabajo")?.classList.contains("active")) renderMiTrabajo();
+}
+
 function abrirTrabajoRapido() {
   document.getElementById("trabajoRapidoDescripcion").value = "";
   document.getElementById("trabajoRapidoPrecio").value = "";
@@ -6037,6 +6182,22 @@ let citasFiltro = null; // null | "hoy" | "semana" | "sinRecordatorio" | "histor
 // citas viejas de las que nadie sabe en qué terminaron.
 function citaCerrada(c) { return c.estado === "atendida" || c.estado === "ausente"; }
 
+/* 3.17.1: nombre de quien agendó una cita desde Mi Trabajo. Se lee de perfiles en segundo plano (como mucho cada minuto) y se usa lo
+   último que se supo: sin red sigue diciendo «un mecánico», nunca deja la lista esperando. */
+const nombresPerfilesCita = new Map();
+let nombresPerfilesCitaEn = 0;
+function nombrePerfilCita(uid) {
+  if (Date.now() - nombresPerfilesCitaEn > 60000 && syncRest) {
+    nombresPerfilesCitaEn = Date.now();
+    syncRest.seleccionar("perfiles", { select: "id,nombre", limite: 500 }).then((r) => {
+      if (!r.ok || !Array.isArray(r.datos)) return;
+      let nuevo = false;
+      for (const p of r.datos) { if (nombresPerfilesCita.get(p.id) !== p.nombre) { nombresPerfilesCita.set(p.id, p.nombre); nuevo = true; } }
+      if (nuevo && document.getElementById("view-citas")?.classList.contains("active")) renderCitasList();
+    }).catch(() => {});
+  }
+  return (uid && nombresPerfilesCita.get(uid)) || "un mecánico";
+}
 async function renderCitasList() {
   const [citasAll, clientes] = await Promise.all([DB.getAll("citas"), DB.getAll("clientes")]);
 
@@ -6127,7 +6288,7 @@ async function renderCitasList() {
       <div class="cita-row${citaCerrada(c) ? " cita-cerrada" : ""}" data-id="${c.id}">
         <div class="cita-when"><div class="d">${label}</div><div class="t">${FechaNegocio.hora(dt)}</div></div>
         <div class="cita-info">
-          <div class="who">${esc(nombre)} ${c.origen === "web" ? '<span class="mant-badge soon">Desde la web</span>' : ""} ${etiqueta}</div>
+          <div class="who">${esc(nombre)} ${c.origen === "web" ? '<span class="mant-badge soon">Desde la web</span>' : ""}${c.origen === "mecanico" ? ` <span class="mant-badge soon" data-agendada-por>Agendada por ${esc(nombrePerfilCita(c.creadoPorUid))}</span>` : ""} ${etiqueta}</div>
           <div class="meta">${esc(c.motivo || "Sin motivo especificado")} · mecánico: ${esc(c.mecanico)}</div>
         </div>
         <div class="cita-acciones">${acciones}</div>

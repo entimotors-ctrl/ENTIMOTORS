@@ -188,6 +188,8 @@
           reprogramaciones: r.reprogramaciones || [],
           avisoClienteWA: r.aviso_cliente_wa || null,
           confirmada: !!r.confirmada,
+          // 3.17.1: quién la agendó (sync-17b): una cita con origen «mecanico» se marca «Agendada por …» en el Taller. Solo baja.
+          creadoPorUid: r.created_by || null,
         };
       },
     },
@@ -531,11 +533,13 @@
       };
     },
   };
-  /* 3.15 · BLOQUE 3 · CITAS del mecánico: sus citas abiertas que todavía no son orden (rpc/citas_tecnico_mias). SYNC-2 le cerró la
-     tabla `citas`; al atenderse la cita (se crea la orden) deja de aparecer y el trabajo sigue en la orden: un solo trabajo. */
+  /* 3.15 · BLOQUE 3 · CITAS del mecánico. SYNC-2 le cerró la tabla `citas`; al atenderse la cita (se crea la orden) deja de aparecer y
+     el trabajo sigue en la orden: un solo trabajo.
+     3.17.1: baja la AGENDA DEL TALLER (rpc/citas_agenda_mecanico, sync-17b): citas abiertas de hoy a 30 días de todos los mecánicos, con
+     el teléfono solo en las suyas y en las «sin asignar». Escribe por RPC (agendar/mover/cancelar_cita_mecanico, citas-mecanico.js). */
   if (esMecanico) {
     mappers.citas = {
-      entidad: "citas", tabla: "rpc/citas_tecnico_mias", store: "citas", soloLectura: true, barrer: true,
+      entidad: "citas", tabla: "rpc/citas_agenda_mecanico", store: "citas", soloLectura: true, barrer: true,
       columnas: [], tiempos: [], fks: [],
       aCloud: function () { return {}; },
       aLocal: function (r) {
@@ -543,6 +547,7 @@
           fecha: r.fecha, hora: r.hora, motivo: r.motivo || "", estado: r.estado || null, confirmada: !!r.confirmada,
           mecanico: r.mecanico || "", mecanicoId: r.mecanico_id || null,
           nombreTmp: r.cliente_nombre || "", telefonoTmp: r.cliente_telefono || "", clienteId: null,
+          agendadaPor: r.agendada_por || "", esMia: !!r.es_mia,
         };
       },
     };

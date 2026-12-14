@@ -19,6 +19,7 @@ const SHELL = ["./", "./index.html",
   "./finanzas-calc.js?v=3.17.0",
   // 3.16 (cambio 6): qué mensajes del administrador quedan fijos arriba en Mi Trabajo
   "./mensajes-fijos.js?v=3.17.0",
+  "./citas-mecanico.js?v=3.17.0",
   // 3.16 (cambio 1): qué fotos del avance ya recibió el cliente
   "./fotos-avance.js?v=3.17.0",
   // Núcleo de sincronización (SYNC-4) + mappers reales (SYNC-5) + fotos de Mi Trabajo (SYNC-6): mismo
