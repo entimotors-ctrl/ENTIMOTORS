@@ -1461,7 +1461,7 @@ async function registrarVentaNube({ items, clienteId, clienteNombre, metodoPago,
   const r = await ejecutarFinanciera(op, "registrar la venta");
   if (r.estado === "ok") await bajarNube(["inventario", "ventas_rapidas", "caja_movimientos"]);
   const venta = {
-    items: op.params.p_items.map((x, i) => ({ nombre: x.nombre, cantidad: x.cantidad, precio: x.precio, inventarioId: items[i].inventarioId || null })),
+    items: op.params.p_items.map((x, i) => ({ nombre: x.nombre, cantidad: x.cantidad, precio: x.precio, inventarioId: items[i].inventarioId || null, ...(x.tipo ? { tipo: x.tipo } : {}) })),
     clienteId: clienteId || null, clienteNombre: clienteNombre || null, metodoPago, total: SyncFinanzas.r2(r.resultado?.total ?? total),
     efectivoRecibido: metodoPago === "efectivo" ? Number(efectivoRecibido) || 0 : null,
     cambio: metodoPago === "efectivo" ? Math.max(0, (Number(efectivoRecibido) || 0) - total) : 0,
@@ -7188,6 +7188,23 @@ async function openRepuestoDetalle(id) {
   document.getElementById("repDetallePrecio").textContent = money(r.precio);
   document.getElementById("repDetalleFotoWrap").innerHTML = r.foto ? `<img src="${r.foto}" style="width:100%; max-height:220px; object-fit:cover; border-radius:0.6rem; border:1px solid var(--border);">` : "";
   document.getElementById("modalRepuestoDetalle").classList.add("active");
+  pintarComprasRepuesto(r);
+}
+/* Compras de este repuesto: a quién, cuánto y a qué costo, con la más barata señalada. Solo admin y caja (RLS) y con conexión. */
+async function pintarComprasRepuesto(r) {
+  const el = document.getElementById("repDetalleCompras");
+  el.innerHTML = "";
+  if (!finanzasNube() || !puedeDarEntrada() || !r.uid) return;
+  const titulo = `<b>Compras</b>`;
+  if (!isOnline() || !syncRest) { el.innerHTML = `${titulo}<p class="hint" style="margin:0.2rem 0 0;">El historial de compras se ve con conexión.</p>`; return; }
+  const q = await syncRest.seleccionar("inventario_compras", { select: "proveedor_nombre,cantidad,costo,costo_anterior,nota,occurred_at", filtros: [["inventario_id", "eq", r.uid]], orden: "occurred_at.desc", limite: 30 });
+  if (repDetalleActualId !== r.id) return;   // ya abrió otro repuesto
+  if (!q.ok || !Array.isArray(q.datos)) { el.innerHTML = `${titulo}<p class="hint" style="margin:0.2rem 0 0;">No se pudo traer el historial ahora.</p>`; return; }
+  const costos = q.datos.filter((c) => c.costo !== null).map((c) => Number(c.costo)), menor = costos.length > 1 && Math.min(...costos) < Math.max(...costos) ? Math.min(...costos) : null;
+  el.innerHTML = titulo + (q.datos.length ? q.datos.map((c) => `<div data-compra style="display:flex; justify-content:space-between; gap:0.8rem; padding:0.35rem 0; border-top:1px solid var(--line); font-size:0.88rem;">
+      <span>${esc(c.proveedor_nombre || "Sin proveedor")}<br><small class="meta">${FechaNegocio.fecha(c.occurred_at)} · ${esc(Number(c.cantidad))} unidad${Number(c.cantidad) === 1 ? "" : "es"}${c.nota ? " · " + esc(c.nota) : ""}</small></span>
+      <span style="text-align:right; white-space:nowrap;">${c.costo === null ? "sin costo" : money(Number(c.costo))}${menor !== null && Number(c.costo) === menor && c.costo !== null ? `<br><span class="mant-badge ok" data-mas-barata>Más barata</span>` : ""}</span></div>`).join("")
+    : `<p class="hint" style="margin:0.2rem 0 0;">Todavía no hay compras anotadas. Se guardan al usar «＋ Entrada».</p>`);
 }
 document.getElementById("btnCerrarRepuestoDetalle").addEventListener("click", () => document.getElementById("modalRepuestoDetalle").classList.remove("active"));
 document.getElementById("btnAjustarStock").addEventListener("click", async () => {
@@ -7234,17 +7251,60 @@ async function abrirEntrada(id, cantidad = 1) {
   document.getElementById("entradaRepuesto").textContent = r.nombre + (r.modelo ? " · " + r.modelo : "");
   document.getElementById("entradaCantidad").value = cantidad;
   document.getElementById("entradaCosto").value = r.costoCompra || "";
+  entradaAntes = { costo: Number(r.costoCompra) || 0, precio: Number(r.precio) || 0 };
+  pintarAvisoCosto();
   document.getElementById("entradaNota").value = "";
+  document.getElementById("entradaTotal").value = "";
+  document.getElementById("entradaProveedor").value = "";
+  document.getElementById("entradaProveedorBox").style.display = finanzasNube() ? "" : "none";
+  cargarProveedores();
   document.getElementById("entradaError").textContent = "";
   await pintarEntrada();
   document.getElementById("modalRepuestoDetalle").classList.remove("active");
   document.getElementById("modalEntrada").classList.add("active");
 }
-document.getElementById("entradaCantidad").addEventListener("input", pintarEntrada);
+/* 3.17.1 (pedidos 15 y 16) · proveedor y aviso de costo. Los nombres ya usados se guardan en este dispositivo para sugerirlos sin señal;
+   el proveedor se escribe por su nombre y la nube lo busca o lo crea (registrar_entrada_stock, sync-17c). */
+const PROVEEDORES_LOCAL = "enti_proveedores";
+function pintarProveedores(nombres) {
+  document.getElementById("entradaProveedores").innerHTML = nombres.map((n) => `<option value="${esc(n)}"></option>`).join("");
+}
+async function cargarProveedores() {
+  let guardados = [];
+  try { guardados = JSON.parse(localStorage.getItem(PROVEEDORES_LOCAL) || "[]"); } catch (e) { /* sin sugerencias */ }
+  pintarProveedores(Array.isArray(guardados) ? guardados : []);
+  if (!finanzasNube() || !isOnline() || !syncRest) return;
+  const r = await syncRest.seleccionar("proveedores", { select: "nombre", orden: "nombre.asc", limite: 500 });
+  if (!r.ok || !Array.isArray(r.datos)) return;
+  const nombres = r.datos.map((p) => p.nombre);
+  pintarProveedores(nombres);
+  try { localStorage.setItem(PROVEEDORES_LOCAL, JSON.stringify(nombres)); } catch (e) { /* sin espacio: solo se pierde la sugerencia */ }
+}
+let entradaAntes = { costo: 0, precio: 0 };
+function pintarAvisoCosto() {
+  const el = document.getElementById("entradaAvisoCosto"), txt = String(document.getElementById("entradaCosto").value).trim();
+  if (!txt || !(Number(txt) >= 0)) { el.textContent = ""; return; }
+  const ahora = Number(txt), c = FinanzasCalc.cambioCosto(entradaAntes.costo, ahora, entradaAntes.precio);
+  const cambio = c.sentido === "subio" ? `⚠ Subió ${money(c.diferencia)} (${c.porcentaje} %): antes ${money(entradaAntes.costo)}, ahora ${money(ahora)}.`
+    : c.sentido === "bajo" ? `✓ Bajó ${money(c.diferencia)} (${c.porcentaje} %): antes ${money(entradaAntes.costo)}, ahora ${money(ahora)}.`
+      : c.sentido === "igual" ? "Mismo costo que la última vez." : "";
+  const gana = !(entradaAntes.precio > 0) ? "" : c.pierde ? ` Lo vendes a ${money(entradaAntes.precio)}: pierdes ${money(-c.ganancia)} en cada uno.` : ` Lo vendes a ${money(entradaAntes.precio)}: ganas ${money(c.ganancia)} en cada uno.`;
+  el.textContent = cambio + gana;
+  el.style.color = c.sentido === "subio" || c.pierde ? "var(--amber)" : c.sentido === "bajo" ? "var(--green)" : "var(--text-muted)";
+  el.dataset.sentido = c.sentido;
+}
+function costoDesdeTotal() {
+  const txt = String(document.getElementById("entradaTotal").value).trim();
+  if (txt) { const u = FinanzasCalc.costoUnitario(Number(txt), cantidadEntrada()); if (u !== null) document.getElementById("entradaCosto").value = u; }
+  pintarAvisoCosto();
+}
+document.getElementById("entradaTotal").addEventListener("input", costoDesdeTotal);
+document.getElementById("entradaCosto").addEventListener("input", () => { document.getElementById("entradaTotal").value = ""; pintarAvisoCosto(); });
+document.getElementById("entradaCantidad").addEventListener("input", () => { pintarEntrada(); costoDesdeTotal(); });
 [["btnEntradaMas", 1], ["btnEntradaMenos", -1]].forEach(([idBtn, paso]) => document.getElementById(idBtn).addEventListener("click", () => {
   const n = cantidadEntrada();
   document.getElementById("entradaCantidad").value = Math.max(1, (Number.isFinite(n) ? Math.round(n) : 0) + paso);
-  pintarEntrada();
+  pintarEntrada(); costoDesdeTotal();
 }));
 document.getElementById("btnCancelarEntrada").addEventListener("click", () => document.getElementById("modalEntrada").classList.remove("active"));
 document.getElementById("btnEntradaStock").addEventListener("click", () => abrirEntrada(repDetalleActualId));
@@ -7265,7 +7325,7 @@ alHacerClicUnaVez(document.getElementById("btnGuardarEntrada"), async () => {
     // sin señal, queda en la cola y sube sola. Lo que se ve es siempre la existencia de la nube (nunca se suma aquí).
     let res;
     try {
-      const op = syncFin.construir.entradaStock({ inventarioUid: r.uid, cantidad: n, costo, nota, ocurrioEn: new Date().toISOString(), deviceId: await syncBd.deviceId() });
+      const op = syncFin.construir.entradaStock({ inventarioUid: r.uid, cantidad: n, costo, nota, proveedor: document.getElementById("entradaProveedor").value, ocurrioEn: new Date().toISOString(), deviceId: await syncBd.deviceId() });
       res = await ejecutarFinanciera(op, "registrar la entrada");
     } catch (e) { error.textContent = e.message; return; }
     if (res.estado === "ok") {
@@ -7555,6 +7615,7 @@ let posClienteLibre = "";
 
 function abrirModalServicioPOS() {
   document.getElementById("servicioPOSNombre").value = "";
+  elegirClaseServicioPOS("mano_obra");
   document.getElementById("servicioPOSCantidad").value = "1";
   document.getElementById("servicioPOSPrecio").value = "";
   document.getElementById("servicioPOSCliente").value = posClienteLibre;
@@ -7570,6 +7631,17 @@ function abrirModalServicioPOS() {
   actualizarCambioServicioPOS();
   setTimeout(() => document.getElementById("servicioPOSNombre").focus(), 50);
 }
+/* 3.17.1 (pedido 14): qué se cobra. Solo la mano de obra cuenta como trabajo de un mecánico. */
+let servicioPOSClase = "mano_obra";
+function elegirClaseServicioPOS(clase) {
+  servicioPOSClase = clase;
+  const producto = clase === "repuesto_manual";
+  document.querySelectorAll("#servicioPOSClase [data-clase]").forEach((b) => b.classList.toggle("active", b.dataset.clase === clase));
+  document.getElementById("servicioPOSNombreLabel").textContent = producto ? "Nombre del producto" : "Nombre del servicio";
+  document.getElementById("servicioPOSNombre").placeholder = producto ? "Ej. Espejo, casco…" : "Ej. Cambio de aceite, revisión general…";
+  document.getElementById("servicioPOSMecanicoBox").style.display = !producto && mecanicoCobroDisponible() ? "" : "none";
+}
+document.querySelectorAll("#servicioPOSClase [data-clase]").forEach((b) => b.addEventListener("click", () => elegirClaseServicioPOS(b.dataset.clase)));
 function cerrarModalServicioPOS() { document.getElementById("modalServicioPOS").classList.remove("active"); }
 
 /* 3.17.0 (Parte B) · «Mecánico» en «Cobrar servicio» (solo nube): quien hizo el trabajo; con «Cobrar ahora» la venta va a su nombre y
@@ -7588,7 +7660,7 @@ async function poblarMecanicoServicioPOS() {
   const box = document.getElementById("servicioPOSMecanicoBox"), sel = document.getElementById("servicioPOSMecanico");
   sel.innerHTML = `<option value="">Sin mecánico</option>`;
   sel.value = "";
-  box.style.display = mecanicoCobroDisponible() ? "" : "none";
+  box.style.display = servicioPOSClase === "mano_obra" && mecanicoCobroDisponible() ? "" : "none";
   document.getElementById("servicioPOSMecanicoCreditoHint").style.display = mecanicoCobroDisponible() ? "" : "none";
   if (box.style.display === "none") return;
   let lista = [];
@@ -7600,7 +7672,7 @@ async function poblarMecanicoServicioPOS() {
 function mecanicoElegidoServicioPOS() {
   const sel = document.getElementById("servicioPOSMecanico");
   // al crédito no se registra el mecánico (registrar_credito no lo recibe): el selector ni se ve
-  if (!finanzasNube() || servicioPOSTipo === "credito" || !sel.value) return null;
+  if (!finanzasNube() || servicioPOSTipo === "credito" || servicioPOSClase !== "mano_obra" || !sel.value) return null;
   return { id: sel.value, nombre: sel.options[sel.selectedIndex]?.textContent || "" };
 }
 /* El carrito puede mezclar renglones: la venta lleva mecánico solo si todos sus servicios tienen el mismo (SyncFinanzas.mecanicoDeVenta). */
@@ -7685,10 +7757,10 @@ function validarServicioPOS() {
   const nombre = document.getElementById("servicioPOSNombre").value.trim();
   const cantidad = Number(document.getElementById("servicioPOSCantidad").value) || 1;
   const precio = Number(document.getElementById("servicioPOSPrecio").value);
-  if (!nombre) { toast("Escribe el nombre del servicio", "off"); return null; }
+  if (!nombre) { toast(servicioPOSClase === "repuesto_manual" ? "Escribe el nombre del producto" : "Escribe el nombre del servicio", "off"); return null; }
   if (cantidad <= 0) { toast("La cantidad debe ser mayor a 0", "off"); return null; }
   if (!(precio >= 0)) { toast("El precio no puede ser negativo", "off"); return null; }
-  return { nombre, cantidad, precio };
+  return { nombre, cantidad, precio, tipo: servicioPOSClase };
 }
 
 alHacerClicUnaVez(document.getElementById("btnGuardarServicioPOS"), async () => {
@@ -7818,7 +7890,7 @@ async function cobrarCreditoPOS() {
   try {
     const { id, credito } = await cobrarAlCredito({
       ...cli,
-      items: posCarrito.map(it => ({ inventarioId: it.inventarioId, nombre: it.nombre, cantidad: it.cantidad, precio: it.precio })),
+      items: posCarrito.map(it => ({ inventarioId: it.inventarioId, nombre: it.nombre, cantidad: it.cantidad, precio: it.precio, ...(it.tipo ? { tipo: it.tipo } : {}) })),
       abono, abonoMetodo: document.getElementById("posAbonoMetodo").value,
       nota: "Venta al crédito desde el TPV", origen: "pos",
     });
@@ -7858,7 +7930,7 @@ async function cobrarVentaPOS(metodoPago, efectivoRecibido, mecanico) {
 
   try {
     const { id, venta, faltantes, estado, stockNegativo } = await registrarVentaRapida({
-      items: posCarrito.map(it => ({ inventarioId: it.inventarioId, nombre: it.nombre, cantidad: it.cantidad, precio: it.precio })),
+      items: posCarrito.map(it => ({ inventarioId: it.inventarioId, nombre: it.nombre, cantidad: it.cantidad, precio: it.precio, ...(it.tipo ? { tipo: it.tipo } : {}) })),
       clienteId, clienteNombre, metodoPago, efectivoRecibido, mecanico: mecanico || null,
     });
     if (estado === "pendiente") toast("Venta guardada sin conexión: se enviará sola al volver la red", "off");
@@ -8015,13 +8087,18 @@ async function calcularProduccion(desde, hasta, datos) {
   const porMecanico = {};
   const asegurar = (o) => {
     const { id, nombre, clave } = identidadMecanico(o);
-    if (!porMecanico[clave]) porMecanico[clave] = { mecanicoId: id, nombre: nombre || "(sin asignar)", pendientes: 0, completados: 0, producido: 0 };
+    if (!porMecanico[clave]) porMecanico[clave] = { mecanicoId: id, nombre: nombre || "(sin asignar)", pendientes: 0, completados: 0, producido: 0, manoObra: 0, repuestos: 0, sinClasificar: 0, ordenes: [] };
     // si una orden del mismo uuid trae un nombre más reciente, se prefiere ese:
     // la etiqueta que se enseña es siempre humana, nunca el uuid
     else if (id && nombre) porMecanico[clave].nombre = nombre;
     return porMecanico[clave];
   };
-  ordenesTaller.forEach(o => { const e = asegurar(o); e.completados++; e.producido += totalItems(o); });
+  // 3.17.1 (pedido 14): lo producido, separado en mano de obra y repuestos; lo viejo sin tipo se dice, no se adivina
+  ordenesTaller.forEach(o => {
+    const e = asegurar(o), d = FinanzasCalc.desglose(o.items);
+    e.completados++; e.producido += totalItems(o); e.manoObra += d.manoObra; e.repuestos += d.repuestos; e.sinClasificar += d.sinClasificar;
+    e.ordenes.push({ o, d });
+  });
   // "pendientes" es una foto del estado ACTUAL, no depende del rango de fechas
   ordenes.filter(o => origenTrabajoDe(o) === "taller" && !o.finalizada).forEach(o => { asegurar(o).pendientes++; });
 
@@ -8033,6 +8110,34 @@ async function calcularProduccion(desde, hasta, datos) {
   };
 }
 
+/* «¿Qué hizo exactamente?»: cada orden cobrada en el rango con su mano de obra y sus repuestos, y aparte los trabajos sin orden. */
+async function abrirTrabajoMecanico(m, desde, hasta) {
+  const [motos, clientes, ventas] = await Promise.all([DB.getAll("motos"), DB.getAll("clientes"), DB.getAll("ventas_rapidas")]);
+  const motoPorId = indicePor(motos), clientePorId = indicePor(clientes);
+  const dia = (d) => FechaNegocio.dia(d, { day: "2-digit", month: "short" });
+  document.getElementById("mecTrabajoNombre").textContent = m.nombre;
+  document.getElementById("mecTrabajoRango").textContent = desde === hasta ? dia(desde) : `${dia(desde)} – ${dia(hasta)}`;
+  const renglon = (it) => `<li>${esc(it.nombre)}${Number(it.cantidad) !== 1 ? " × " + esc(it.cantidad) : ""} · ${money(it.cantidad * it.precio)}</li>`;
+  const bloque = (titulo, items) => items.length ? `<div class="meta" style="margin-top:0.4rem;">${titulo}</div><ul style="margin:0; padding-left:1.1rem;">${items.map(renglon).join("")}</ul>` : "";
+  const ordenes = m.ordenes.slice().sort((a, b) => (b.o.finalizadoEn || 0) - (a.o.finalizadoEn || 0)).map(({ o, d }) => {
+    const moto = motoPorId.get(o.motoId), de = (t) => (o.items || []).filter((it) => t.includes(tipoRenglon(it)));
+    return `<div class="card" style="margin-bottom:0.6rem;" data-mec-orden="${o.id}">
+      <div style="display:flex; justify-content:space-between; gap:0.6rem;"><b>Orden #${o.id} · ${esc(moto ? `${moto.marca || ""} ${moto.modelo || ""}`.trim() : "Moto")}</b><b style="white-space:nowrap;">${money(d.total)}</b></div>
+      <div class="meta">${esc(clientePorId.get(o.clienteId)?.nombre || "")} · ${FechaNegocio.fecha(o.finalizadoEn)}</div>
+      ${bloque(`Mano de obra · ${money(d.manoObra)}`, de(["mano_obra"]))}${bloque(`Repuestos · ${money(d.repuestos)}`, de(["repuesto_inventario", "repuesto_manual"]))}${bloque(`Sin clasificar · ${money(d.sinClasificar)}`, de([null]))}
+    </div>`;
+  }).join("");
+  const sueltos = m.mecanicoId ? ventas.filter((v) => !v.anulada && v.mecanicoId === m.mecanicoId && FechaNegocio.enRango(v.fechaISO, desde, hasta))
+    .flatMap((v) => (v.items || []).filter((it) => !it.inventarioId && it.tipo !== "repuesto_manual").map((it) => ({ ...it, cuando: v.fechaISO }))) : [];
+  const totalSueltos = sueltos.reduce((s, it) => s + it.cantidad * it.precio, 0);
+  document.getElementById("mecTrabajoLista").innerHTML = `
+    <p style="margin:0 0 0.7rem;">Mano de obra <b>${money(m.manoObra)}</b> · Repuestos <b>${money(m.repuestos)}</b>${m.sinClasificar ? ` · Sin clasificar <b>${money(m.sinClasificar)}</b>` : ""}</p>
+    ${ordenes || `<p class="hint">Sin órdenes cobradas en estas fechas.</p>`}
+    ${sueltos.length ? `<div class="card" data-mec-sueltos><b>Trabajos sin orden · ${money(totalSueltos)}</b><div class="meta">Cobrados en venta rápida; no están sumados arriba.</div>${bloque("", sueltos)}</div>` : ""}`;
+  document.getElementById("modalMecanicoTrabajo").classList.add("active");
+}
+document.getElementById("btnCerrarMecTrabajo").addEventListener("click", () => document.getElementById("modalMecanicoTrabajo").classList.remove("active"));
+
 async function renderRendimiento(desde, hasta, datos) {
   const r = await calcularProduccion(desde, hasta, datos);
   document.getElementById("rendimientoResumen").innerHTML = `
@@ -8042,14 +8147,18 @@ async function renderRendimiento(desde, hasta, datos) {
   `;
   const body = document.getElementById("rendimientoBody");
   document.getElementById("rendimientoEmpty").style.display = r.porMecanico.length ? "none" : "block";
-  body.innerHTML = r.porMecanico.map(m => `
-    <tr>
-      <td>${esc(m.nombre)}</td>
+  body.innerHTML = r.porMecanico.map((m, i) => `
+    <tr data-mec-trabajo="${i}" style="cursor:pointer;">
+      <td><button type="button" class="btn ghost small" aria-label="Ver qué hizo ${esc(m.nombre)}">${esc(m.nombre)} ›</button></td>
       <td class="num">${m.pendientes}</td>
       <td class="num">${m.completados}</td>
+      <td class="num"><b>${money(m.manoObra)}</b></td>
+      <td class="num">${money(m.repuestos)}</td>
+      <td class="num">${m.sinClasificar ? money(m.sinClasificar) : "—"}</td>
       <td class="num">${money(m.producido)}</td>
       <td class="num">${money(m.promedio)}</td>
     </tr>`).join("");
+  body.querySelectorAll("[data-mec-trabajo]").forEach((tr) => tr.addEventListener("click", () => abrirTrabajoMecanico(r.porMecanico[Number(tr.dataset.mecTrabajo)], desde, hasta)));
 }
 
 document.querySelectorAll("#finPeriodoRapido [data-periodo]").forEach(btn => {

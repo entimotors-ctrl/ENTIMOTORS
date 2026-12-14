@@ -1651,7 +1651,7 @@
       <div class="card fin-table-card">
         <div class="table-scroll">
         <table class="tabla-tarjetas" data-etiquetas="auto" data-principal="0">
-          <thead><tr><th>Mecánico</th><th class="num">Pendientes</th><th class="num">Completados</th><th class="num">Producido</th><th class="num">Promedio</th></tr></thead>
+          <thead><tr><th>Mecánico</th><th class="num">Pendientes</th><th class="num">Completados</th><th class="num">Mano de obra</th><th class="num">Repuestos</th><th class="num">Sin clasificar</th><th class="num">Producido</th><th class="num">Promedio</th></tr></thead>
           <tbody id="rendimientoBody"></tbody>
         </table>
         </div>
@@ -2334,10 +2334,14 @@
 <div class="modal-bg" id="modalServicioPOS">
   <div class="modal">
     <h3>Cobrar servicio</h3>
-    <p class="hint">Para mano de obra u otros cobros que no están en el inventario.</p>
+    <label id="servicioPOSClaseLabel">¿Qué vas a cobrar?</label>
+    <div class="seg-toggle" id="servicioPOSClase" role="group" aria-labelledby="servicioPOSClaseLabel">
+      <button type="button" class="seg-opt active" data-clase="mano_obra">🔧 Mano de obra</button>
+      <button type="button" class="seg-opt" data-clase="repuesto_manual">📦 Producto fuera de inventario</button>
+    </div>
     <label>Nombre del cliente (opcional)</label>
     <input type="text" id="servicioPOSCliente" placeholder="Si no está registrado, escribe su nombre para la factura">
-    <label>Nombre del servicio</label>
+    <label id="servicioPOSNombreLabel" for="servicioPOSNombre">Nombre del servicio</label>
     <input type="text" id="servicioPOSNombre" placeholder="Ej. Mano de obra, revisión general…">
     <div class="field-row" style="grid-template-columns:1fr 1fr;">
       <div><label>Cantidad</label><input type="number" id="servicioPOSCantidad" value="1" min="1"></div>
@@ -2435,6 +2439,7 @@
       <div class="card"><span class="eyebrow" style="font-family:'Teko',sans-serif; font-size:0.75rem; letter-spacing:0.1em; color:var(--text-faint); text-transform:uppercase;">Cantidad</span><div class="big" style="font-family:'Teko',sans-serif; font-size:1.6rem; font-weight:700;" id="repDetalleCantidad"></div></div>
       <div class="card"><span class="eyebrow" style="font-family:'Teko',sans-serif; font-size:0.75rem; letter-spacing:0.1em; color:var(--text-faint); text-transform:uppercase;">Precio</span><div class="big" style="font-family:'Teko',sans-serif; font-size:1.6rem; font-weight:700;" id="repDetallePrecio"></div></div>
     </div>
+    <div id="repDetalleCompras" style="margin-top:0.9rem;"></div>
     <div class="modal-actions">
       <button class="btn ghost" id="btnCerrarRepuestoDetalle">Cerrar</button>
       <button class="btn ghost" id="btnAjustarStock" style="display:none;">Ajustar stock</button>
@@ -2498,6 +2503,16 @@
   </div>
 </div>
 
+<!-- Modal: qué hizo un mecánico en el rango elegido (3.17.1, pedido 14) -->
+<div class="modal-bg" id="modalMecanicoTrabajo">
+  <div class="modal">
+    <h3 id="mecTrabajoNombre">Mecánico</h3>
+    <p class="hint" style="margin-top:0;" id="mecTrabajoRango"></p>
+    <div id="mecTrabajoLista"></div>
+    <div class="modal-actions"><button class="btn ghost" id="btnCerrarMecTrabajo">Cerrar</button></div>
+  </div>
+</div>
+
 <!-- Modal: entrada de mercancía (3.16, cambio 8). Sumar lo que llegó NO es corregir un error: no pide motivo. -->
 <div class="modal-bg" id="modalEntrada">
   <div class="modal">
@@ -2510,10 +2525,18 @@
       <button type="button" class="btn" id="btnEntradaMas" aria-label="Uno más" style="min-width:3rem;">+</button>
     </div>
     <p id="entradaResultado" style="font-weight:600; margin:0 0 0.9rem;"></p>
-    <label for="entradaCosto">Costo de compra de cada uno (L.) · opcional</label>
-    <input type="number" id="entradaCosto" step="0.01" min="0">
+    <div id="entradaProveedorBox">
+      <label for="entradaProveedor">¿A quién se lo compraste? · opcional</label>
+      <input type="text" id="entradaProveedor" maxlength="80" list="entradaProveedores" autocomplete="off" placeholder="Nombre del proveedor">
+      <datalist id="entradaProveedores"></datalist>
+    </div>
+    <div class="field-row" style="grid-template-columns:1fr 1fr;">
+      <div><label for="entradaCosto">Costo de cada uno (L.)</label><input type="number" id="entradaCosto" step="0.01" min="0" inputmode="decimal"></div>
+      <div><label for="entradaTotal">o total pagado (L.)</label><input type="number" id="entradaTotal" step="0.01" min="0" inputmode="decimal" placeholder="Divide solo"></div>
+    </div>
+    <p id="entradaAvisoCosto" role="status" aria-live="polite" style="margin:0 0 0.9rem; font-weight:600;"></p>
     <label for="entradaNota">Nota · opcional</label>
-    <input type="text" id="entradaNota" maxlength="120" placeholder="Proveedor o número de factura">
+    <input type="text" id="entradaNota" maxlength="120" placeholder="Número de factura">
     <p class="aviso-error" id="entradaError" role="alert" style="color:var(--red); margin:0 0 0.6rem;"></p>
     <div class="modal-actions">
       <button class="btn ghost" id="btnCancelarEntrada">Cancelar</button>

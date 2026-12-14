@@ -46,7 +46,12 @@
       if (!isFinite(precio) || precio < 0) falla("Precio inválido en «" + (it.nombre || "renglón") + "»");
       if (it.inventarioId != null && !it.inventarioUid) falla("El repuesto «" + (it.nombre || "") + "» todavía no tiene identidad en la nube");
       if (!it.inventarioUid && !texto(it.nombre)) falla("Renglón sin nombre");
-      return { item_id: it.itemUid || nuevoUuid(), inventario_id: it.inventarioUid || null, nombre: texto(it.nombre) || "", cantidad: cant, precio: r2(precio) };
+      var r = { item_id: it.itemUid || nuevoUuid(), inventario_id: it.inventarioUid || null, nombre: texto(it.nombre) || "", cantidad: cant, precio: r2(precio) };
+      if (it.tipo) {   // 3.17.1: mano de obra o producto fuera de inventario; sin elegir, el renglón va como siempre
+        if (TIPOS.indexOf(it.tipo) === -1) falla("Tipo de renglón desconocido");
+        r.tipo = it.tipo;
+      }
+      return r;
     });
   }
   var TIPOS = ["mano_obra", "repuesto_inventario", "repuesto_manual"];
@@ -160,9 +165,9 @@
           costo = Number(o.costo);
           if (!isFinite(costo) || costo < 0) falla("El costo no puede ser negativo");
         }
-        return { rpc: "registrar_entrada_stock", meta: { entidad: "inventario", uid: o.inventarioUid }, params: {
-          p_inventario_id: o.inventarioUid, p_cantidad: cantidad, p_costo: costo, p_nota: texto(o.nota), p_occurred_at: o.ocurrioEn, p_device: o.deviceId || null,
-        } };
+        var params = { p_inventario_id: o.inventarioUid, p_cantidad: cantidad, p_costo: costo, p_nota: texto(o.nota), p_occurred_at: o.ocurrioEn, p_device: o.deviceId || null };
+        if (texto(o.proveedor)) params.p_proveedor = texto(o.proveedor);
+        return { rpc: "registrar_entrada_stock", meta: { entidad: "inventario", uid: o.inventarioUid }, params: params };
       },
       /* 3.15 (Bloque 2): cada renglón de la orden lleva su TIPO. El stock NO se decide aquí: el servidor descuenta solo si el
          presupuesto está aprobado (y exactamente la diferencia); pendiente/rechazado no tocan el inventario. */
@@ -337,7 +342,7 @@
      {mecanico: {id, nombre}}; los productos del inventario no cuentan. Regla única: la venta va a nombre del mecánico solo si TODOS los
      servicios del carrito tienen el MISMO; si hay mezcla (otro mecánico o alguno «Sin mecánico») va sin mecánico y `mezcla` lo dice. */
   function mecanicoDeVenta(lineas) {
-    var servicios = (lineas || []).filter(function (it) { return it && !it.inventarioId; });
+    var servicios = (lineas || []).filter(function (it) { return it && !it.inventarioId && it.tipo !== "repuesto_manual"; });   // un producto no es trabajo de nadie
     if (!servicios.length) return { mecanico: null, mezcla: false };
     var ids = {}, n = 0;
     servicios.forEach(function (it) { var k = (it.mecanico && it.mecanico.id) || ""; if (!(k in ids)) { ids[k] = true; n++; } });

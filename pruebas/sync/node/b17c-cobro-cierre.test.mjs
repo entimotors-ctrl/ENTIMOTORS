@@ -71,3 +71,15 @@ test("cierre: una venta anulada se descuenta de su categoría y del efectivo; «
   assert.equal(c.ingresos, 450); assert.equal(c.devuelto, 400); assert.equal(c.egresos, 0); assert.equal(c.neto, 50);
   assert.equal(c.efectivoEnCaja, 50); assert.deepEqual(c.porCategoria, [{ categoria: "Venta mostrador", monto: 50 }]);
 });
+test("pedido 14: mano de obra, repuestos y lo viejo sin clasificar, sin adivinar por el nombre", () => {
+  assert.deepEqual(J(C.desglose([{ tipo: "mano_obra", cantidad: 1, precio: 650 }, { tipo: "repuesto_manual", cantidad: 2, precio: 70 }, { tipo: "repuesto_inventario", cantidad: 1, precio: 60 },
+    { nombre: "Mano de obra", cantidad: 1, precio: 100 }, { inventarioUid: "u", cantidad: 1, precio: 5 }, { origenInventarioId: 3, cantidad: 1, precio: 5 }])),
+    { manoObra: 650, repuestos: 210, sinClasificar: 100, total: 960 });
+});
+test("pedido 16: aviso de costo y costo por unidad desde el total de la factura", () => {
+  assert.deepEqual(J(C.cambioCosto(100, 120, 150)), { sentido: "subio", diferencia: 20, porcentaje: 20, ganancia: 30, pierde: false });
+  assert.equal(C.cambioCosto(100, 90, 150).sentido, "bajo"); assert.equal(C.cambioCosto(100, 100, 150).sentido, "igual");
+  assert.equal(C.cambioCosto(0, 90, 150).sentido, "nuevo", "sin costo anterior no hay con qué comparar");
+  assert.equal(C.cambioCosto(100, 160, 150).pierde, true);
+  assert.equal(C.costoUnitario(600, 5), 120); assert.equal(C.costoUnitario(100, 3), 33.33); assert.equal(C.costoUnitario(100, 0), null);
+});

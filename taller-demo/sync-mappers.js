@@ -448,13 +448,13 @@
     return {
       uid: it.id, inventarioUid: it.inventario_id || null, inventarioId: null, nombre: it.nombre,
       cantidad: Number(it.cantidad), precio: Number(it.precio),
-      costoUnitario: Number(it.costo_unitario) || 0, costoEstimado: !!it.costo_estimado,
+      costoUnitario: Number(it.costo_unitario) || 0, costoEstimado: !!it.costo_estimado, ...(it.tipo ? { tipo: it.tipo } : {}),
     };
   }
   var financieros = {
     ventas_rapidas: {
       entidad: "ventas_rapidas", tabla: "ventas", store: "ventas_rapidas", soloLectura: true,
-      select: "*,venta_items(id,inventario_id,nombre,cantidad,precio,costo_unitario,costo_estimado)",
+      select: "*,venta_items(id,inventario_id,nombre,cantidad,precio,costo_unitario,costo_estimado,tipo)",
       columnas: [], tiempos: [], fks: [{ local: "clienteId", cloud: "cliente_id", entidad: "clientes" }],
       aCloud: function () { return {}; },
       aLocal: function (r) {
@@ -471,7 +471,7 @@
     },
     creditos: {
       entidad: "creditos", tabla: "creditos", store: "creditos", soloLectura: true,
-      select: "*,credito_items(id,inventario_id,nombre,cantidad,precio,costo_unitario),abonos(id,id_abono,monto,metodo_pago,occurred_at,creado_en,anulado,anulado_en)",
+      select: "*,credito_items(id,inventario_id,nombre,cantidad,precio,costo_unitario,tipo),abonos(id,id_abono,monto,metodo_pago,occurred_at,creado_en,anulado,anulado_en)",
       columnas: [], tiempos: [],
       fks: [{ local: "clienteId", cloud: "cliente_id", entidad: "clientes" }, { local: "ordenId", cloud: "orden_id", entidad: "ordenes" }],
       aCloud: function () { return {}; },
