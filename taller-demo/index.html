@@ -2483,6 +2483,9 @@
     </div>
     <label for="trabajoRapidoPlaca">Placa · opcional</label>
     <input type="text" id="trabajoRapidoPlaca" maxlength="15" autocomplete="off">
+    <label class="btn" for="trabajoRapidoFoto" style="cursor:pointer; margin:0.8rem 0 0.5rem;" id="trabajoRapidoFotoBoton">📷 Foto · opcional</label>
+    <input type="file" id="trabajoRapidoFoto" accept="image/*" style="display:none;">
+    <div class="photos" id="trabajoRapidoFotoVista" style="display:none; margin:0 0 0.6rem;"></div>
     <p class="aviso-error" id="trabajoRapidoError" role="alert" style="color:var(--red); margin:0 0 0.6rem;"></p>
     <div class="modal-actions">
       <button class="btn ghost" id="btnCancelarTrabajoRapido">Cancelar</button>

@@ -867,6 +867,8 @@ async function prepararModoNube(session) {
   // 3.17: una entrada de mercancía que esperaba la señal ya llegó → bajar la existencia de la nube (el «+N pendiente» se va)
   syncMotor.onCambio((ev) => { if ((ev.tipo === "rpc-ok" && RPC_CITAS_MEC.includes(ev.datos?.rpc)) || (ev.tipo === "rechazada" && ev.datos?.entidad === "citas" && esMecanicoCuenta())) trasCitaMecEnviada().catch((e) => console.warn("[3.17.1] cita enviada: no se pudo poner al día la pantalla", e)); });
   syncMotor.onCambio((ev) => { if (ev.tipo === "rpc-ok" && ev.datos?.rpc === "agregar_foto_taller") alConfirmarFoto(ev.datos.resultado); });
+  // el trabajo rápido ya existe en la nube → su foto, que lo esperaba, puede subir
+  syncMotor.onCambio((ev) => { if (ev.tipo === "rpc-ok" && ev.datos?.rpc === "registrar_trabajo_rapido") flushFotosPendientes(); });
   syncMotor.onCambio((ev) => { if (ev.tipo === "rpc-ok" && ev.datos?.rpc === "registrar_entrada_stock") trasEntradaEnviada().catch((e) => console.warn("[3.17] entrada enviada: no se pudo poner al día la pantalla", e)); });
   /* Bootstrap (SYNC-5 sección 10): con cursor vacío, pull() pagina desde el principio. Si no hay red, sigue igual — arrancar() reintentará.
      3.15 (Bloque 7) · ARRANQUE EN CALIENTE DEL TALLER: si ESTE dispositivo ya completó la descarga inicial en una sesión anterior, la app se
@@ -2305,7 +2307,7 @@ async function abrirRevisionSync() {
       ${c.motivo === "borrado_remoto" ? "" : `<button type="button" class="btn small ghost" data-rev-conflicto="${Number(c.id)}" data-decision="mio">Conservar la mía</button>`}</div>`);
   }
   for (const b of await fotosRechazadas()) {
-    filas.push(`<div class="card" style="margin:6px 0;padding:8px;"><strong>Fotos</strong> · La nube no aceptó una foto de una orden<br>
+    filas.push(`<div class="card" style="margin:6px 0;padding:8px;"><strong>Fotos</strong> · La nube no aceptó una foto de ${b.entidad === "trabajos_rapidos" ? "un trabajo rápido" : "una orden"}<br>
       <small>${esc(b.error || "")}${b.creado_en ? " · " + esc(fechaCorta(b.creado_en)) : ""}</small><br>
       <button type="button" class="btn small ghost" data-rev-foto="${Number(b.id)}">Entendido, quitar de la lista</button></div>`);
   }
@@ -3403,6 +3405,8 @@ async function renderTrabajosRapidos(sinPull) {
     </div>`;
   }).join("");
   cont.querySelectorAll("[data-quitar-trabajo]").forEach((b) => b.addEventListener("click", async () => {
+    const t0 = todos.find((t) => t.id === Number(b.dataset.quitarTrabajo));
+    for (const f of await syncBd.blobs.todos()) if (f.entidad === "trabajos_rapidos" && f.uid === t0?.uid) await syncBd.blobs.borrar(f.id);   // su foto ya no tiene a qué ligarse
     await syncMotor.descartarRechazada(Number(b.dataset.seq));
     await syncBd.transaccion(["trabajos_rapidos"], "readwrite", (t) => t.borrar("trabajos_rapidos", Number(b.dataset.quitarTrabajo)));
     renderTrabajosRapidos(); programarChipNube();
@@ -3563,7 +3567,30 @@ async function trasCitaMecEnviada() {
   if (document.getElementById("view-mi-trabajo")?.classList.contains("active")) renderMiTrabajo();
 }
 
+/* 3.17.1: foto opcional del trabajo rápido. Se comprime al elegirla y entra a la cola en el mismo toque de «Guardar»; espera a que el trabajo
+   exista en la nube (esperaOp) y solo entonces sube. */
+let fotoTrabajoRapido = null;   // Blob ya comprimido
+function ponerFotoTrabajoRapido(blob) {
+  const vista = document.getElementById("trabajoRapidoFotoVista"), antes = vista.querySelector("img");
+  if (antes) URL.revokeObjectURL(antes.src);
+  fotoTrabajoRapido = blob;
+  vista.style.display = blob ? "" : "none";
+  vista.innerHTML = blob ? `<span class="foto-orden"><img src="${esc(URL.createObjectURL(blob))}" alt="Foto del trabajo"><button type="button" class="foto-quitar" aria-label="Quitar la foto">✕</button></span>` : "";
+  vista.querySelector("button")?.addEventListener("click", () => ponerFotoTrabajoRapido(null));
+  document.getElementById("trabajoRapidoFotoBoton").textContent = blob ? "📷 Cambiar la foto" : "📷 Foto · opcional";
+}
+document.getElementById("trabajoRapidoFoto")?.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0], btn = document.getElementById("btnGuardarTrabajoRapido");
+  e.target.value = "";
+  if (!file || !window.SyncFotos) return;
+  btn.disabled = true;   // «Guardar» espera a que la foto esté lista: si no, el trabajo se iría sin ella
+  try { ponerFotoTrabajoRapido((await SyncFotos.comprimir(file)).blob); }
+  catch (err) { document.getElementById("trabajoRapidoError").textContent = "No se pudo leer esa foto: elige otra o guarda sin foto."; }
+  finally { btn.disabled = false; }
+});
+
 function abrirTrabajoRapido() {
+  ponerFotoTrabajoRapido(null);
   document.getElementById("trabajoRapidoDescripcion").value = "";
   document.getElementById("trabajoRapidoPrecio").value = "";
   document.getElementById("trabajoRapidoPlaca").value = "";
@@ -3600,7 +3627,11 @@ if (btnGuardarTrabajoRapido) alHacerClicUnaVez(btnGuardarTrabajoRapido, async ()
         ocurrioEn: Date.now(), _rev: 0, _base: null, _pend: true });
       await t.put("mapa", { uid: op.meta.uid, entidad: "trabajos_rapidos", local_id: id });
     });
-    await syncMotor.encolarRpc(op.rpc, op.params, op.meta);
+    const { op_id } = await syncMotor.encolarRpc(op.rpc, op.params, op.meta);
+    if (fotoTrabajoRapido) {
+      try { await SyncFotos.encolar(syncBd, { trabajoUid: op.meta.uid, destino: "trabajo_rapido", blob: fotoTrabajoRapido, esperaOp: op_id }); flushFotosPendientes(); }
+      catch (e) { toast("El trabajo se guardó, pero la foto no: " + (e.message || e), "off"); }
+    }
     document.getElementById("modalTrabajoRapido").classList.remove("active");
     toast(isOnline() ? "Trabajo anotado: espera la confirmación del dueño" : "Sin conexión: el trabajo queda pendiente y se envía solo al volver la red");
   } catch (e) { error.textContent = "No se pudo guardar el trabajo: " + (e.message || e); return; }
@@ -8640,6 +8671,7 @@ async function renderPorConfirmar() {
     const error = op && op.estado === "rejected" ? `<div class="meta" style="color:var(--danger, #c0392b);">No se registró: ${esc(op.error?.mensaje || "rechazado")}</div>` : "";
     const meta = [t.placa ? "placa " + esc(t.placa) : "", t.ocurrioEn ? esc(FechaNegocio.fechaHora(t.ocurrioEn)) : ""].filter(Boolean).join(" · ");
     return `<div class="card" style="margin-bottom:0.6rem;" data-trabajo-confirmar="${esc(t.uid)}">
+      ${esRutaFoto(t.fotoPath) ? `<div class="photos" style="float:right; margin:0 0 0.4rem 0.6rem;"><img data-foto-ruta="${esc(t.fotoPath)}" alt="Foto del trabajo" data-ver-foto></div>` : ""}
       <div data-trabajo-texto><b>${esc(t.mecanicoNombre || "Mecánico")}</b> · ${esc(t.descripcion)} · ${esc(lempirasCorto(t.precio))} · ${t.metodoPago === "transferencia" ? "Transferencia" : "Efectivo"}</div>
       ${meta ? `<div class="meta">${meta}</div>` : ""}${error}
       <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.5rem;">${enviando
@@ -8648,6 +8680,7 @@ async function renderPorConfirmar() {
            <button type="button" class="btn ghost small danger" data-no-recibi="${esc(t.uid)}">✖ No lo recibí</button>`}</div>
     </div>`;
   }).join("");
+  cont.querySelectorAll("img[data-foto-ruta]").forEach((img) => urlDeFoto(img.dataset.fotoRuta).then((u) => { if (u) img.src = u; else img.closest(".photos").remove(); }));
   cont.querySelectorAll("[data-recibi]").forEach((b) => alHacerClicUnaVez(b, () => decidirTrabajoRapido(b.dataset.recibi, true)));
   cont.querySelectorAll("[data-no-recibi]").forEach((b) => alHacerClicUnaVez(b, () => decidirTrabajoRapido(b.dataset.noRecibi, false)));
 }
