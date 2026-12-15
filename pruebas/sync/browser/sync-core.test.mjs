@@ -54,7 +54,7 @@ for (const nav of NAVS) {
       });
       assert.equal(r.id1, r.id2, "el device_id debe sobrevivir a cerrar y reabrir");
       assert.match(r.id1, /^[0-9a-f-]{36}$/);
-      assert.equal(r.version, 1);
+      assert.equal(r.version, 2, "3.17: la base local pasó a v2 (almacén de trabajos rápidos)");
       for (const t of ["clientes", "motos", "citas", "ordenes", "inventario", "cotizaciones", "categorias_inv", "ventas_rapidas", "caja_movimientos", "creditos", "web_cms", "auditoria", "meta", "mapa", "outbox", "cursores", "conflictos", "blobs"]) assert.ok(r.tablas.includes(t), `falta la tabla ${t}`);
       assert.ok(!r.dbs.includes("entimotors_os_demo"), "el módulo de sync no debe crear ni tocar la base de siempre");
     });

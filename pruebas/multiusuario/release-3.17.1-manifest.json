@@ -337,6 +337,11 @@
       "bytes": 8611
     },
     {
+      "path": "pruebas/sync/browser/b18-fallos-servidor-app-real.test.mjs",
+      "sha256": "aea4a3ec229d6bcffc322a3c5fa5ef8ed07ea191223f3e92336075eb5ddb6449",
+      "bytes": 11971
+    },
+    {
       "path": "pruebas/sync/browser/b3-fecha-app-real.test.mjs",
       "sha256": "7d1ba0efcf58eb25a77fe1f4bef85ad02be1b5ca36f0091edfdbc37370262b9f",
       "bytes": 7749
@@ -348,8 +353,13 @@
     },
     {
       "path": "pruebas/sync/browser/lib/pila.mjs",
-      "sha256": "01c7b0b33b8f495f8b0005adafe4b4cd8df401bb20f0de48fe2d85f6016ad007",
-      "bytes": 32930
+      "sha256": "84c87e65b6b86c2b50973251afc37eed6d75c7f611e2b2e15c90ef46c058f11d",
+      "bytes": 34517
+    },
+    {
+      "path": "pruebas/sync/browser/sync-core.test.mjs",
+      "sha256": "261cbf041d9571fbc612d422e71f37ffb2b9c316151c3f5529035a011732c7ae",
+      "bytes": 25746
     },
     {
       "path": "pruebas/sync/correr-sql.sh",

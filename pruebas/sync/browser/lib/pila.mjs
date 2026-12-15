@@ -98,6 +98,12 @@ function entregar(r, res, p) {
   r.on("end", () => setTimeout(() => res.end(), Math.max(0, listoEn - Date.now()) + 1));
 }
 export { entregar as entregarConRed, retrasar as retrasarRed };
+/* 3.17.2 (auditoría de fallos) · FALLOS DEL SERVIDOR a voluntad. Cada regla { ruta: RegExp, metodo?, modo: "estado"|"cortar"|"colgar",
+   estado?, cuerpo?, veces } atiende las próximas `veces` peticiones que casen (ruta sin query) en vez de pasarlas a PostgREST/Auth/Storage:
+   "estado" = responde ese código HTTP (500, 503, 429…), "cortar" = cierra la conexión sin responder, "colgar" = no contesta nunca (el
+   cliente decide cuándo rendirse). Vacío = como antes. Solo en las pruebas; anota cada fallo servido en FALLOS_SERVIDOS. */
+export const FALLOS_REST = [];
+export const FALLOS_SERVIDOS = [];
 
 export const uid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 export const PERFILES = { admin: uid(1), cajero: uid(2), mecanico: uid(3), mecanico2: uid(4) };
@@ -236,7 +242,8 @@ async function esperarRealtime() {
 }
 async function esperarPuertoRealtime() {
   // no basta el TCP: el endpoint abre, se cierra mientras prepara el inquilino y vuelve a abrir. Listo = handshake WebSocket 101
-  // real con el Host del inquilino, dos veces seguidas.
+  // real con el Host del inquilino. Auditoría 2026-12-15: «dos veces seguidas» no bastaba (tras eso el endpoint aún se reiniciaba unos
+  // 5–15 s y las primeras uniones de b3-realtime-seguridad recibían «socket hang up»): ahora 10 seguidas (~5 s estable).
   const handshake = () => new Promise((r) => {
     const c = net.connect(RT_INTERNO, "127.0.0.1", () => c.write(`GET /socket/websocket?apikey=${jwt(null, { role: "anon" })}&vsn=1.0.0 HTTP/1.1\r\nHost: realtime-dev.localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
     let b = ""; c.on("data", (d) => { b += d; if (b.includes("\r\n")) { c.destroy(); r(/^HTTP\/1\.1 101/.test(b)); } });
@@ -245,7 +252,7 @@ async function esperarPuertoRealtime() {
   let seguidos = 0;
   for (let i = 0; i < 180; i++) {
     seguidos = (await handshake()) ? seguidos + 1 : 0;
-    if (seguidos >= 2) return;
+    if (seguidos >= 10) return;
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error("Realtime no acepta conexiones: " + (sh("docker", ["logs", "--tail", "20", CONT_RT]).stdout + sh("docker", ["logs", "--tail", "20", CONT_RT]).stderr).slice(-2500));
@@ -264,6 +271,7 @@ async function arrancarRealtime() {
   // 15c ya corrió sin Realtime (omitió las políticas de canal): se re-aplica (idempotente) ahora que realtime.messages existe
   sql(`\\i ${path.join(SQL, "sync-15c-mensajes-realtime.sql")}`);
   if (sql("select count(*) from pg_policies where schemaname='realtime' and tablename='messages' and policyname like 'entimotors_rt_%'") !== "3") throw new Error("faltan las políticas de canal de 15c");
+  await esperarPuertoRealtime();   // y sigue estable después de aplicar las políticas
 }
 /* WebSocket /realtime/v1/* → realtime (como Kong): exige apikey; reescribe el Host al inquilino; cuenta conexiones y bytes. */
 function proxyRealtime(req, sock, head) {
@@ -295,6 +303,11 @@ function arrancarGateway() {
     const cors = { "Access-Control-Allow-Origin": req.headers.origin || "*", "Access-Control-Allow-Methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS",
       "Access-Control-Allow-Headers": req.headers["access-control-request-headers"] || "*", "Access-Control-Expose-Headers": "Content-Range,Content-Location,Location,Retry-After", "Access-Control-Max-Age": "600", Vary: "Origin" };
     if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
+    { const ruta = req.url.split("?")[0]; const f = FALLOS_REST.find((x) => x.veces > 0 && x.ruta.test(ruta) && (!x.metodo || x.metodo === req.method));
+      if (f) { f.veces--; FALLOS_SERVIDOS.push({ t: Date.now(), metodo: req.method, ruta, modo: f.modo, estado: f.estado || null }); pet.fallo = f.modo;
+        if (f.modo === "cortar") { req.socket.destroy(); return; }
+        if (f.modo === "colgar") { req.resume(); setTimeout(() => req.socket.destroy(), 120000); return; }
+        req.resume(); res.writeHead(f.estado || 500, { ...cors, "Content-Type": "application/json" }); return res.end(JSON.stringify(f.cuerpo || { message: "fallo simulado", code: "SIM" })); } }
     // como Kong de Supabase: /storage/v1 NO exige apikey (una URL firmada en un <img> no lleva cabeceras; storage-api
     // valida el token firmado o el JWT por su cuenta). El resto sí.
     if (!req.headers.apikey && !req.url.startsWith("/storage/v1/")) { res.writeHead(401, { ...cors, "Content-Type": "application/json" }); return res.end(JSON.stringify({ message: "No API key found in request" })); }
