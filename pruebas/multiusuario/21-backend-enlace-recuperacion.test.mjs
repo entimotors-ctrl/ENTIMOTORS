@@ -152,6 +152,25 @@ describe("OBS-9 backend · origenes y Supabase: fallo seguro y mensajes aptos pa
   });
 });
 
+// ═════════════════════ 3.17.2 · ENLACE QUE NO SE GASTA SOLO ═════════════════════
+// Producción 2026-12-15: el action_link (GET /auth/v1/verify) lo canjeaba la vista previa de WhatsApp segundos después de pegarlo.
+// Con hashed_token se devuelve la dirección de la propia app con el token en el FRAGMENTO; recovery.js lo canjea al abrirla.
+describe("3.17.2 · enlace con token_hash en el fragmento de la app", () => {
+  const conHash = (hashed, extra = {}) => estadoBase({ generateLink: async (a) => ({ data: { properties: { action_link: "https://supabase.example.test/auth/v1/verify?token=GASTABLE&type=recovery", hashed_token: hashed, ...extra }, user: { email: a.email } }, error: null }) });
+  test("con hashed_token: enlace = destino de la app + #type=recovery&token_hash=…; nunca el action_link (Taller para el cajero)", async () => {
+    const { r } = await pedir(U.cajero, { estado: conHash("abc123DEF_-456") }); assert.equal(r.status, 200);
+    assert.equal(r.cuerpo.enlaceParaEstablecerClave, `${REDIRECT_TALLER}#type=recovery&token_hash=abc123DEF_-456`); assert.ok(!r.cuerpo.enlaceParaEstablecerClave.includes("/auth/v1/verify"));
+  });
+  test("mecánico → Mi Trabajo; en el alta (POST /admin/usuarios) también sale el enlace seguro", async () => {
+    const { r } = await pedir(U.mecanico, { estado: conHash("f".repeat(56)) }); assert.equal(r.cuerpo.enlaceParaEstablecerClave, `${REDIRECT_MT}#type=recovery&token_hash=${"f".repeat(56)}`);
+  });
+  test("hashed_token raro (vacío, corto, con espacios, con #, no cadena) → se usa el action_link de antes, nunca se mete en la dirección", async () => {
+    for (const malo of ["", "abc", "con espacios aqui", "abc#def&x=1", 12345, { a: 1 }, "x".repeat(201)]) {
+      const { r } = await pedir(U.cajero, { estado: conHash(malo) }); assert.equal(r.status, 200, String(malo)); assert.match(r.cuerpo.enlaceParaEstablecerClave, /^https:\/\/supabase\.example\.test\/auth\/v1\/verify\?/, String(malo));
+    }
+  });
+});
+
 // ═════════════════════════════ SECRETOS ═════════════════════════════
 describe("OBS-9 backend · ningun secreto en respuestas ni registros", () => {
   const baterias = async () => {
@@ -244,6 +263,9 @@ describe("OBS-9 backend · pruebas de MUTACION: cada garantia se rompe si se alt
   const enlaceOk = async (t) => { const { r, estado } = await pedir(U.cajero, { transpilar: t }); assert.equal(r.status, 200); return { r, estado }; };
   const RUTA_ID = 'router.post("/admin/usuarios/:id/enlace", exigirConfiguracion, exigirAdmin, async';
 
+  debeFallar("se vuelve a entregar el action_link aunque haya hashed_token (se gasta con la vista previa)", sustituir("if (typeof hashed === \"string\" && /^[A-Za-z0-9_-]{8,200}$/.test(hashed)) {", "if (false) {"), async (t) => {
+    const e = estadoBase({ generateLink: async (a) => ({ data: { properties: { action_link: "https://supabase.example.test/auth/v1/verify?token=X&type=recovery", hashed_token: "abcdef123456" }, user: { email: a.email } }, error: null }) });
+    const { r } = await pedir(U.cajero, { estado: e, transpilar: t }); assert.match(r.cuerpo.enlaceParaEstablecerClave, /#type=recovery&token_hash=abcdef123456$/); });
   debeFallar("la ruta deja de exigir administrador", sustituir(RUTA_ID, 'router.post("/admin/usuarios/:id/enlace", exigirConfiguracion, async'), async (t) => { const { r } = await pedir(U.mecanico, { transpilar: t, opciones: { token: null } }); assert.equal(r.status, 401); });
   debeFallar("se permite generar el enlace del PROPIO admin", sustituir("if (id === req.quien!.id) {\n    res.status(400).json({ error: \"No se genera un enlace", "if (false) {\n    res.status(400).json({ error: \"No se genera un enlace"), async (t) => { const { r, estado } = await pedir(ID_ADMIN, { transpilar: t }); assert.equal(r.status, 400); assert.match(r.cuerpo.error, /propia cuenta/); sinRastro(estado); });
   debeFallar("se acepta un usuario INACTIVO", sustituir("if (perfil.activo !== true) {\n    res.status(409)", "if (false) {\n    res.status(409)"), async (t) => { const { r, estado } = await pedir(U.baja, { transpilar: t }); assert.equal(r.status, 409); sinRastro(estado); });

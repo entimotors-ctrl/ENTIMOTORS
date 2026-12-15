@@ -57,7 +57,7 @@ function supabaseFalso() {
         const p = [...PERFILES.values()].find((x) => x.correo === b.email);
         if (p?.generar === "rechazo") return json(422, { code: 422, error_code: "validation_failed", msg: "redirect_to no permitido (falso)" });
         const accion = p?.generar === "javascript" ? "javascript:alert(1)" : `https://supabase-falso.example.test/auth/v1/verify?token=${TOKEN_ENLACE}&type=recovery`;
-        return json(200, { ...(p?.generar === "sin-enlace" ? {} : { action_link: accion }), email_otp: "000000", hashed_token: "HASH-FALSO", redirect_to: b.redirect_to, verification_type: "recovery", id: "x", aud: "authenticated", email: b.email });
+        return json(200, { ...(p?.generar === "sin-enlace" ? {} : { action_link: accion }), email_otp: "000000", ...(p?.generar === "sin-enlace" || p?.generar === "javascript" ? {} : { hashed_token: "HASH-FALSO" }), redirect_to: b.redirect_to, verification_type: "recovery", id: "x", aud: "authenticated", email: b.email });
       }
       return json(404, { msg: `ruta no simulada: ${req.method} ${u.pathname}` });
     });
@@ -119,7 +119,7 @@ describe("dist · el servidor COMPILADO, como proceso real, contra un Supabase f
   });
   test("mecánico activo → 200 con SOLO {enlaceParaEstablecerClave, nota}, Cache-Control: no-store, y el enlace vuelve a «Mi Trabajo» (origen del servidor)", async () => {
     const r = await pedirEnlace(ID(3)); assert.equal(r.estado, 200, r.texto); assert.deepEqual(Object.keys(r.json).sort(), ["enlaceParaEstablecerClave", "nota"]);
-    assert.equal(r.cabeceras.get("cache-control"), "no-store"); assert.match(r.json.enlaceParaEstablecerClave, /^https:\/\/supabase-falso\.example\.test\/auth\/v1\/verify\?token=/);
+    assert.equal(r.cabeceras.get("cache-control"), "no-store"); assert.ok(r.json.enlaceParaEstablecerClave.startsWith(ORIGEN_MT) && r.json.enlaceParaEstablecerClave.endsWith("/index.html#type=recovery&token_hash=HASH-FALSO"), "3.17.2: el enlace es la app con el token_hash en el fragmento");
     const l = llamadas.at(-1); assert.equal(l.tipo, "recovery"); assert.equal(l.correo, "mecanico@example.test"); assert.ok(String(l.vuelta).startsWith(ORIGEN_MT), l.vuelta);
   });
   test("cajero y desarrollador activos → 200 y vuelven al TALLER (origen del servidor)", async () => {

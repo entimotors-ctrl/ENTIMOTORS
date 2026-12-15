@@ -71698,6 +71698,10 @@ async function generarEnlaceDeRecuperacion(correo, rol) {
         aviso: "Supabase no acept\xF3 generar el enlace. Revisa que la direcci\xF3n de vuelta est\xE9 en Authentication \u2192 URL Configuration \u2192 Redirect URLs."
       };
     }
+    const hashed = link?.properties?.hashed_token;
+    if (typeof hashed === "string" && /^[A-Za-z0-9_-]{8,200}$/.test(hashed)) {
+      return { ok: true, enlace: `${destino.url}#type=recovery&token_hash=${hashed}` };
+    }
     const accion = link?.properties?.action_link;
     if (typeof accion !== "string" || !/^https?:\/\/\S+$/i.test(accion)) {
       logger.error({ motivo: "sin-action-link" }, "generateLink no devolvi\xF3 action_link");

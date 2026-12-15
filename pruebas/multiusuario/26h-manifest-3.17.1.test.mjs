@@ -33,10 +33,14 @@ describe("release 3.17.1 · manifest cerrado de la fuente", () => {
     assert.deepEqual(M.runtime_files.map((e) => e.path), delRepo("taller-demo").filter((p) => !p.startsWith("taller-demo/supabase/") && !/^taller-demo\/(README|CHANGELOG)\.md$/.test(p)));
     assert.deepEqual(M.runtime_files.filter((e) => !fs.existsSync(path.join(raiz3170(), e.path))).map((e) => e.path), ["taller-demo/citas-mecanico.js", "taller-demo/fotos-migrar.js"]);
   });
-  test("base de datos: solo 17b y 17c (17a intacta); backend: sin cambios respecto de 3.17.0", () => {
+  test("base de datos: solo 17b y 17c (17a intacta); backend: el código de 3.17.0 + dist recompilado (55c4e14) + el enlace a prueba de vistas previas", () => {
     assert.deepEqual(M.database_files.map((e) => e.path), SQL);
     assert.deepEqual([...new Set([...git("diff", "--name-only", COMMIT_3170, "--", "taller-demo/supabase"), ...git("ls-files", "--others", "--exclude-standard", "taller-demo/supabase")])].sort(), SQL);
-    assert.deepEqual(git("diff", "--name-only", COMMIT_3170, "--", "api-server"), []);
+    /* Publicación 2026-12-14: el dist versionado de 3.17.0 no traía reabrir_orden y se recompiló (55c4e14, lo que corre en Render).
+       Hotfix 2026-12-15: el enlace para la contraseña lo gastaba la vista previa de WhatsApp → solo routes/admin-usuarios.ts (y su dist). */
+    const backend = git("diff", "--name-only", COMMIT_3170, "--", "api-server");
+    assert.ok(backend.every((p) => p.startsWith("api-server/dist/") || p === "api-server/src/routes/admin-usuarios.ts"), backend.join(", "));
+    assert.deepEqual(git("diff", "--name-only", COMMIT_3170, "--", "api-server/src").filter((p) => p !== "api-server/src/routes/admin-usuarios.ts"), [], "nada más del código del servidor cambia");
   });
   test("la lista del Taller es la del build (31) y no publica nada técnico", () => {
     const lista = /^PUBLICAR=\(([\s\S]*?)\)/m.exec(leerR("taller-demo/hacer-build-taller.sh"))[1].split(/\s+/).filter((x) => /\.(html|json|js|png)$/.test(x)).sort();

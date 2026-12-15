@@ -250,6 +250,16 @@ async function generarEnlaceDeRecuperacion(correo: string, rol: string): Promise
     }
     /* Solo vale una cadena que sea una dirección http(s): un objeto, un número o
        algo sin esquema es una respuesta malformada, no un enlace. */
+    /* 3.17.2 (2026-12-15) · ENLACE QUE NO SE GASTA SOLO. El action_link de Supabase es un GET a /auth/v1/verify que canjea el
+       token en cuanto ALGO lo abre: la vista previa de WhatsApp (o un antivirus del correo) lo abría segundos después de pegarlo
+       y la persona encontraba «Enlace no válido o expirado» (producción, alta de un cajero: login 9 s después de generar el
+       enlace, sin cambio de contraseña). Ahora se entrega la dirección de la PROPIA app con el token_hash en el fragmento
+       (#…: nunca viaja a ningún servidor y un rastreador no ejecuta JavaScript); recovery.js lo canjea con POST /auth/v1/verify
+       solo cuando la persona abre la página. Sin hashed_token válido se cae al action_link de antes. */
+    const hashed: unknown = link?.properties?.hashed_token;
+    if (typeof hashed === "string" && /^[A-Za-z0-9_-]{8,200}$/.test(hashed)) {
+      return { ok: true, enlace: `${destino.url}#type=recovery&token_hash=${hashed}` };
+    }
     const accion: unknown = link?.properties?.action_link;
     if (typeof accion !== "string" || !/^https?:\/\/\S+$/i.test(accion)) {
       logger.error({ motivo: "sin-action-link" }, "generateLink no devolvió action_link");

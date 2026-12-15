@@ -262,14 +262,24 @@
       "bytes": 28435
     },
     {
+      "path": "pruebas/multiusuario/21-backend-enlace-recuperacion.test.mjs",
+      "sha256": "4dc4534f8ce1dcd3d120953eeea4e81cb9a81c805f127bae06550e0310ee1e66",
+      "bytes": 38110
+    },
+    {
+      "path": "pruebas/multiusuario/24-backend-dist-enlace.test.mjs",
+      "sha256": "1d806ff7d55e1e0c64a78f6dff9b1098faca92cfe36ecb21ae67a8fd429ab384",
+      "bytes": 16173
+    },
+    {
       "path": "pruebas/multiusuario/26g-manifest-3.17.0.test.mjs",
       "sha256": "7ac590bdae2330f0c95b6765b33d3f198c51b85db762a0206e3517452e27e095",
       "bytes": 9655
     },
     {
       "path": "pruebas/multiusuario/26h-manifest-3.17.1.test.mjs",
-      "sha256": "59b700abdd415c8f7aba36d835188831e9f30a30d40d9efee8a6b26e23679740",
-      "bytes": 5684
+      "sha256": "c4b6a4598ef609ffc4f16aecb576af82ea2c402664526b7fa112c89af9cb5e7a",
+      "bytes": 6358
     },
     {
       "path": "pruebas/multiusuario/helpers/congelado-3.17.0.mjs",
@@ -320,6 +330,11 @@
       "path": "pruebas/sync/browser/b17c-inventario-app-real.test.mjs",
       "sha256": "4f1c1ee15c40c1c049ba41d3e8eb9297fa9e9b676954be5040900646cb8f92ec",
       "bytes": 10850
+    },
+    {
+      "path": "pruebas/sync/browser/b17d-enlace-usuario-app-real.test.mjs",
+      "sha256": "183ae930369fb72c239ff3ce6fc34b7252601365fc6c33460e0fa22e06c33548",
+      "bytes": 8611
     },
     {
       "path": "pruebas/sync/browser/b3-fecha-app-real.test.mjs",
@@ -429,7 +444,43 @@
       "bytes": 22973
     }
   ],
-  "backend_files": [],
+  "backend_files": [
+    {
+      "path": "api-server/dist/index.mjs",
+      "sha256": "b823888b93cea917a4111f5c29cd073a3dd0b579728820556d1a3b2fe67763a6",
+      "bytes": 2810517
+    },
+    {
+      "path": "api-server/dist/index.mjs.map",
+      "sha256": "882954c4d416b6cae66485483c45969b8e91d8b6ffe25a89695fb0f84af4ef29",
+      "bytes": 4541470
+    },
+    {
+      "path": "api-server/dist/pino-file.mjs",
+      "sha256": "cf2b640000dbc312d5dd1b7bc77cec0910765b8c8ad054cadeeb5bccf33a9a13",
+      "bytes": 145132
+    },
+    {
+      "path": "api-server/dist/pino-file.mjs.map",
+      "sha256": "bdce349b41031fb631477a37180dec09892ba545edb6cf1f6bdd9c09e2aa60a9",
+      "bytes": 234389
+    },
+    {
+      "path": "api-server/dist/pino-worker.mjs",
+      "sha256": "61d1ef01c719b8d8b22ca2a49784ce85a751bd848fe3388a9eb2ce8fa8a2b693",
+      "bytes": 156722
+    },
+    {
+      "path": "api-server/dist/pino-worker.mjs.map",
+      "sha256": "a4ab1bb5a2d5dcecbddbdd3388ca04ae07f5c7b0ac7f3d4696389691c7e8bc98",
+      "bytes": 262857
+    },
+    {
+      "path": "api-server/src/routes/admin-usuarios.ts",
+      "sha256": "5f6d20ff601d55859052a9d15bf09237213228e221645f3ffab72b070924271a",
+      "bytes": 34873
+    }
+  ],
   "publicacion": {
     "orden": "respaldo de producción (con restauración aislada) → SQL sync-17a → sync-17b → sync-17c en Supabase → backend (push a main = Render) → Taller → Mi Trabajo → tag v3.17.1",
     "base_de_datos": "aplicar sync-17a-parte-b.sql, sync-17b-citas-fotos.sql y sync-17c-inventario-tipos.sql, en ese orden, ANTES de cualquier cliente 3.17.1 (los clientes piden columnas de 17b y 17c)",
