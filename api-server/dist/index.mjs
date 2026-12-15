@@ -27980,7 +27980,7 @@ var require_pino = __commonJS({
     function pinoBundlerAbsolutePath(p) {
       try {
         const path4 = __require("path");
-        const outputDir = "/home/wilkin/Escritorio/Sistema-emos/ENTIMOTORS-3.15-release/fuente-release/api-server/dist";
+        const outputDir = "/home/wilkin/Escritorio/Sistema-emos/ENTIMOTORS-3.15.1-toast/api-server/dist";
         return path4.resolve(outputDir, p.replace(/^\.\//, ""));
       } catch (e) {
         const f = new Function("p", "return new URL(p, import.meta.url).pathname");
@@ -72034,6 +72034,8 @@ var ACCIONES_CON_PIN = {
   reversar_credito: { entidad: "creditos", roles: ["cajero", "admin"], destructiva: true },
   reversar_caja: { entidad: "caja_movimientos", roles: ["cajero", "admin"], destructiva: true },
   anular_orden: { entidad: "ordenes", roles: ["cajero", "admin"], destructiva: true },
+  // 3.17.0 (Parte B): «corregir una orden cobrada» (reabrir_orden, sync-17a) deshace el cobro (caja compensada, crédito anulado): destructiva
+  reabrir_orden: { entidad: "ordenes", roles: ["cajero", "admin"], destructiva: true },
   eliminar_usuario: { entidad: "perfiles", roles: ["admin"], destructiva: true },
   // 3.15 (Bloque 5): contrato de una FUTURA restauración en la nube (hoy no existe ningún endpoint que restaure). Reemplaza datos:
   // destructiva, solo el administrador, con el PIN del propietario; registro = uuid derivado del SHA-256 del manifiesto del respaldo.
