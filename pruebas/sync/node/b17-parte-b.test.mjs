@@ -105,7 +105,7 @@ describe("3.17 PARTE B · Mi Trabajo · trabajo rápido", () => {
     const l = JSON.parse(JSON.stringify(m.aLocal({ id: ID, mecanico_id: "m-1", mecanico_nombre: "Luis", descripcion: "Cambio de aceite", precio: "250.00", metodo_pago: "efectivo", placa: null,
       estado: "rechazado", venta_id: null, decidido_en: "2026-11-17T12:00:00Z", rechazo_motivo: "No llegó el dinero", occurred_at: "2026-11-17T10:00:00Z", creado_en: "2026-11-17T10:00:01Z" })));
     assert.deepEqual(l, { mecanicoUid: "m-1", mecanicoNombre: "Luis", descripcion: "Cambio de aceite", precio: 250, metodoPago: "efectivo", placa: "", estado: "rechazado", ventaUid: null,
-      decididoEn: Date.parse("2026-11-17T12:00:00Z"), rechazoMotivo: "No llegó el dinero", ocurrioEn: Date.parse("2026-11-17T10:00:00Z") });
+      decididoEn: Date.parse("2026-11-17T12:00:00Z"), rechazoMotivo: "No llegó el dinero", ocurrioEn: Date.parse("2026-11-17T10:00:00Z"), fotoPath: null });
     assert.deepEqual(JSON.parse(JSON.stringify(m.aCloud({ descripcion: "x" }))), {});
   });
 });

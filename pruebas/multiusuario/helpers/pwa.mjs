@@ -15,12 +15,13 @@ export const CONTRATOS = {
   "3.16.0": { etiquetas: 21, shellV: 20, shell: 25 },   // cambios del cliente: + mensajes-fijos.js y fotos-avance.js
   "3.16.1": { etiquetas: 21, shellV: 20, shell: 25 },   // cambios 9, 10 y 11: sin scripts nuevos (todo en app.js e index.html)
   "3.17.0": { etiquetas: 21, shellV: 20, shell: 25 },   // parte B (entradas, reabrir orden, trabajos rápidos): sin scripts nuevos
+  "3.17.1": { etiquetas: 23, shellV: 22, shell: 27 },   // citas del mecánico y fotos en la nube: + citas-mecanico.js y fotos-migrar.js
 };
-export const VERSION_ESPERADA = RELEASE_CONGELADA ?? "3.17.0";
-/* RELEASE 3.17.0: el árbol de trabajo ES la release 3.17.0 (21 / 20 / 25). Las releases PUBLICADAS 3.16.1 (instantánea faee512) y 3.16.0
+export const VERSION_ESPERADA = RELEASE_CONGELADA ?? "3.17.1";
+/* RELEASE 3.17.1: el árbol de trabajo ES la release 3.17.1 (23 / 22 / 27). La 3.17.0 terminada (b8f414e), las releases PUBLICADAS 3.16.1 (instantánea faee512) y 3.16.0
    (d991c05), la 3.15.1 terminada (746744c) y las PUBLICADAS 3.15.0 (f2a6598) y 3.14.1 (e807f65), RELEASE_CONGELADA, siguen con su
    contrato de CONTRATOS. */
-export const CONTRATO_ARBOL = CONTRATOS["3.17.0"];
+export const CONTRATO_ARBOL = CONTRATOS["3.17.1"];
 export const CONTRATO_ACTUAL = RELEASE_CONGELADA ? CONTRATOS[RELEASE_CONGELADA] : CONTRATO_ARBOL;
 export const fuentesReales = () => ({ app: leer("app.js"), sw: leer("sw.js"), index: leer("index.html"), existe });
 

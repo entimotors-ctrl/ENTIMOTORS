@@ -1,4 +1,4 @@
-# Pruebas de SYNC (3.14.0 → 3.17.0)
+# Pruebas de SYNC (3.14.0 → 3.17.1)
 
 Todo corre contra un **Postgres local** (contenedor `entimotors-sync-pg`, 127.0.0.1:54432, misma imagen y versión que producción). **Nunca toca producción.**
 La contraseña `postgres` es la clave de desarrollo de la imagen: la base solo existe en esta máquina.
@@ -144,3 +144,14 @@ SYNC_NAVEGADORES=chromium node --test --test-concurrency=1 pruebas/sync/browser/
   `sync.forzar_rollback = si`: el dinero y el ledger no se borran. Una vez usada, 17a se queda; la vuelta atrás de los clientes es la build «3.16.2-vuelta».
 - `b17-parte-b-app-real` usa la pila con `17a-parte-b` en `FASES` (`lib/pila.mjs`) y levanta el api-server local (`reabrir_orden` en
   `ACCIONES_CON_PIN` de `api-server/src/lib/pin.ts`). Una suite de navegador a la vez.
+
+## 3.17.1 · citas del mecánico, fotos en la nube, cobro y cierre, proveedores (`sync-17b` y `sync-17c`)
+
+```bash
+pruebas/sync/correr-sql.sh 17b                           # citas y fotos: forward ×2, rollback idéntico, se niega con datos
+pruebas/sync/correr-sql.sh 17c                           # tipos, proveedores y compras: forward ×2, rollback idéntico, 17a sobre 17c
+for s in b17b-citas b17b-fotos b17c-cobro-cierre b17c-inventario; do   # una suite de navegador a la vez
+  SYNC_NAVEGADORES=chromium node --test --test-concurrency=1 pruebas/sync/browser/$s-app-real.test.mjs; done
+```
+- `b17b-fotos-app-real` usa Storage y Realtime reales (`iniciarPila({ storage: true, realtime: true })`).
+- Los clientes 3.17.1 piden `fotos_presupuesto`, `foto_path` y `tipo`: aplicar 17b y 17c antes de publicarlos.

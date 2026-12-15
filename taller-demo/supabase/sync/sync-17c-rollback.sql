@@ -290,5 +290,15 @@ $function$;
 
 ALTER TABLE public.venta_items DROP COLUMN IF EXISTS tipo;
 ALTER TABLE public.credito_items DROP COLUMN IF EXISTS tipo;
+-- 3.17.1: permisos explícitos de las funciones reemplazadas aquí (iguales a los que ya tenían: nadie anónimo, solo con sesión)
+REVOKE EXECUTE ON FUNCTION public.registrar_venta_v2(uuid,uuid,text,text,numeric,jsonb,timestamptz,boolean,text,uuid,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.registrar_venta_v2(uuid,uuid,text,text,numeric,jsonb,timestamptz,boolean,text,uuid,uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.registrar_credito(uuid,uuid,text,text,jsonb,date,text,numeric,text,timestamptz,boolean,text,uuid,text,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.registrar_credito(uuid,uuid,text,text,jsonb,date,text,numeric,text,timestamptz,boolean,text,uuid,text,uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.finalizar_orden(uuid,uuid,text,text,numeric,text,date,timestamptz,text,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.finalizar_orden(uuid,uuid,text,text,numeric,text,date,timestamptz,text,uuid) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.trabajos_rapidos_resumen(date,date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.trabajos_rapidos_resumen(date,date) TO authenticated, service_role;
+
 DELETE FROM public.sync_fases WHERE fase = '17c';
 COMMIT;

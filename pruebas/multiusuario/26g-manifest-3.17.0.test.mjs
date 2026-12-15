@@ -10,34 +10,37 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { RAIZ } from "./helpers/entorno.mjs";
+// 3.17.1: este freeze se comprueba contra la release TERMINADA 3.17.0 (commit b8f414e). Las aserciones no cambian: solo de DÓNDE se leen los archivos.
+import { raiz3170, archivosDe3170, COMMIT_3170 } from "./helpers/congelado-3.17.0.mjs";
 import { raiz3161, archivosDe3161, COMMIT_3161 } from "./helpers/congelado-3.16.1.mjs";
 
+const R = raiz3170();
 const F = "pruebas/multiusuario/release-3.17.0-manifest.json";
 const VERIF = path.join(RAIZ, "pruebas/multiusuario/verificar-backend-manifest.mjs");
-const M = JSON.parse(fs.readFileSync(path.join(RAIZ, F), "utf8"));
+const M = JSON.parse(fs.readFileSync(path.join(R, F), "utf8"));
 const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
 const git = (...a) => spawnSync("git", ["-C", RAIZ, ...a], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
-// lo que el repositorio lleva o llevará (rastreado + nuevo sin ignorar): antes y después del commit da la misma lista
-const delRepo = (prefijo) => [...new Set([...git("ls-files", prefijo), ...git("ls-files", "--others", "--exclude-standard", prefijo)])].filter((p) => fs.existsSync(path.join(RAIZ, p))).sort();
+// lo que la release lleva (git ls-tree del commit b8f414e)
+const delRepo = (prefijo) => archivosDe3170(prefijo).sort();
 const BASE = "faee512a4ef639976d87a7db4f5c345f4e2e6f6d";
-const igual = (e) => { const p = path.join(RAIZ, e.path); return fs.existsSync(p) && sha(p) === e.sha256 && fs.statSync(p).size === e.bytes; };
+const igual = (e) => { const p = path.join(R, e.path); return fs.existsSync(p) && sha(p) === e.sha256 && fs.statSync(p).size === e.bytes; };
 
 describe("release 3.17.0 · manifest cerrado de la fuente (frontend, base de datos, backend, documentación y pruebas de release)", () => {
   test("MATCH: cada archivo listado existe con su SHA-256 y su tamaño (y también los de la base de datos y el backend)", () => {
-    const r = spawnSync(process.execPath, [VERIF, "--raiz", RAIZ, "--manifest", F], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, [VERIF, "--raiz", R, "--manifest", F], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stdout); assert.match(r.stdout, /^MATCH \d+ archivos/m);
     for (const e of [...M.database_files, ...M.backend_files]) assert.ok(igual(e), e.path);
   });
   test("formato, versión, commit base (faee512 = v3.16.1, lo publicado) y matriz de versiones = lo que dice el código", () => {
     assert.equal(M.format, "entimotors-release-freeze/1"); assert.equal(M.version, "3.17.0"); assert.equal(M.base_commit, BASE); assert.equal(BASE, COMMIT_3161);
-    const app = fs.readFileSync(path.join(RAIZ, "taller-demo/app.js"), "utf8"), sw = fs.readFileSync(path.join(RAIZ, "taller-demo/sw.js"), "utf8"), idx = fs.readFileSync(path.join(RAIZ, "taller-demo/index.html"), "utf8");
+    const app = fs.readFileSync(path.join(R, "taller-demo/app.js"), "utf8"), sw = fs.readFileSync(path.join(R, "taller-demo/sw.js"), "utf8"), idx = fs.readFileSync(path.join(R, "taller-demo/index.html"), "utf8");
     assert.equal(M.version_matrix.VERSION_APP, /const VERSION_APP = "([^"]+)"/.exec(app)[1]);
     assert.equal(M.version_matrix.CACHE_NAME, /const CACHE_NAME = "([^"]+)"/.exec(sw)[1]);
     assert.equal(M.version_matrix.index_html_query_v, (idx.match(/<script src="[^"?]+\?v=3\.17\.0"/g) || []).length);
     assert.deepEqual([M.version_matrix.index_html_query_v, M.version_matrix.sw_shell_query_v, M.version_matrix.sw_shell_total], [21, 20, 25]);
     assert.equal(M.version_matrix.panel_tecnico, "3.17.0");
     assert.equal(M.version_matrix.sync_db_version, 2);
-    assert.equal(Number(/var VERSION = (\d+);/.exec(fs.readFileSync(path.join(RAIZ, "taller-demo/sync-db.js"), "utf8"))[1]), 2);
+    assert.equal(Number(/var VERSION = (\d+);/.exec(fs.readFileSync(path.join(R, "taller-demo/sync-db.js"), "utf8"))[1]), 2);
   });
   test("el alcance dice la verdad: cambian la base de datos y el backend (ya no «backend de 3.15.0 sin cambios»)", () => {
     assert.match(M.scope, /base de datos \+ backend \+ frontends/); assert.match(M.scope, /sync-17a-parte-b\.sql/); assert.match(M.scope, /pin\.ts/);
@@ -57,16 +60,16 @@ describe("release 3.17.0 · manifest cerrado de la fuente (frontend, base de dat
     const cambian = M.runtime_files.filter((e) => sha(path.join(base, e.path)) !== e.sha256).map((e) => e.path.replace("taller-demo/", ""));
     assert.deepEqual(cambian.sort(), ["app.js", "index.html", "panel-tecnico.html", "pin-ui.js", "sw.js", "sync-db.js", "sync-engine.js", "sync-finanzas.js", "sync-mappers.js"]);
     const db = (p) => fs.readdirSync(path.join(p, "taller-demo/supabase/sync")).sort();
-    assert.deepEqual(db(RAIZ).filter((f) => !db(base).includes(f)), ["sync-17a-parte-b.sql", "sync-17a-rollback.sql"], "3.17.0 añade solo la migración 17a");
-    assert.deepEqual(db(base).filter((f) => !db(RAIZ).includes(f)), [], "3.17.0 no quita migraciones");
-    assert.deepEqual(git("diff", "--name-only", BASE, "--", "taller-demo/supabase").sort(), ["taller-demo/supabase/sync/sync-17a-parte-b.sql", "taller-demo/supabase/sync/sync-17a-rollback.sql"]);
-    assert.deepEqual(git("diff", "--name-only", BASE, "--", "api-server"), ["api-server/src/lib/pin.ts"]);
+    assert.deepEqual(db(R).filter((f) => !db(base).includes(f)), ["sync-17a-parte-b.sql", "sync-17a-rollback.sql"], "3.17.0 añade solo la migración 17a");
+    assert.deepEqual(db(base).filter((f) => !db(R).includes(f)), [], "3.17.0 no quita migraciones");
+    assert.deepEqual(git("diff", "--name-only", BASE, COMMIT_3170, "--", "taller-demo/supabase").sort(), ["taller-demo/supabase/sync/sync-17a-parte-b.sql", "taller-demo/supabase/sync/sync-17a-rollback.sql"]);
+    assert.deepEqual(git("diff", "--name-only", BASE, COMMIT_3170, "--", "api-server"), ["api-server/src/lib/pin.ts"]);
     assert.deepEqual(M.backend_files.map((e) => e.path), ["api-server/src/lib/pin.ts"]);
-    assert.match(fs.readFileSync(path.join(RAIZ, "api-server/src/lib/pin.ts"), "utf8"), /reabrir_orden: \{ entidad: "ordenes", roles: \["cajero", "admin"\], destructiva: true \}/);
+    assert.match(fs.readFileSync(path.join(R, "api-server/src/lib/pin.ts"), "utf8"), /reabrir_orden: \{ entidad: "ordenes", roles: \["cajero", "admin"\], destructiva: true \}/);
     assert.equal(archivosDe3161("api-server/src/lib/pin.ts").length, 1);
   });
   test("la lista del Taller es la del build y no publica nada técnico (3.17.0 no añade archivos públicos)", () => {
-    const build = fs.readFileSync(path.join(RAIZ, "taller-demo/hacer-build-taller.sh"), "utf8");
+    const build = fs.readFileSync(path.join(R, "taller-demo/hacer-build-taller.sh"), "utf8");
     const lista = /^PUBLICAR=\(([\s\S]*?)\)/m.exec(build)[1].split(/\s+/).filter((x) => /\.(html|json|js|png)$/.test(x)).sort();
     assert.deepEqual(M.publicacion.taller_lista, lista); assert.equal(lista.length, 29);
     assert.ok(!M.publicacion.taller_lista.some((f) => /panel-tecnico|config-local|hacer-build|build-mecanicos|README|CHANGELOG|supabase\//.test(f)));
@@ -84,7 +87,7 @@ describe("release 3.17.0 · manifest cerrado de la fuente (frontend, base de dat
       "pruebas/multiusuario/helpers/usar-3161.mjs", "pruebas/multiusuario/helpers/congelado-3.16.1.mjs",
       "pruebas/sync/node/b17-parte-b.test.mjs", "pruebas/sync/browser/b17-parte-b-app-real.test.mjs", "pruebas/sync/sql/17a-entrada.test.sql",
       "pruebas/sync/sql/17a-reabrir.test.sql", "pruebas/sync/sql/17a-trabajos-rapidos.test.sql", "pruebas/sync/correr-sql.sh", "pruebas/ui-telefono/t10_entrada.py"]) assert.ok(t.includes(f), f);
-    for (const f of t) assert.ok(fs.existsSync(path.join(RAIZ, f)), f);
+    for (const f of t) assert.ok(fs.existsSync(path.join(R, f)), f);
   });
   test("estado real y alcance limpio: los pendientes siguen declarados; nada de laboratorio, respaldos ni privados; sin secretos", () => {
     assert.ok(M.pendiente_conocido.some((x) => /^PHONE_RESCUE: DEFERRED/.test(x))); assert.ok(M.pendiente_conocido.some((x) => /protección TEMPORAL/.test(x)));

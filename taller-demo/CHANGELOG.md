@@ -1,5 +1,38 @@
 # Registro de cambios · ENTIMOTORS OS
 
+## 3.17.1 — citas del mecánico, fotos en la nube, cobros claros y proveedores (diciembre de 2026)
+
+> **Alcance: base de datos y frontends** (el backend es el de 3.17.0). Migraciones nuevas `sync-17b-citas-fotos.sql` y
+> `sync-17c-inventario-tipos.sql`, cada una con su rollback. Se aplican en Supabase, en ese orden y después de 17a, ANTES de publicar
+> cualquier cliente 3.17.1 (los clientes piden columnas nuevas). Recoge además todo lo de 3.17.0, que no se publicó por separado.
+
+### Citas del mecánico en Mi Trabajo (cambio 4)
+- `agenda_tecnico`, `agendar_cita_mecanico`, `mover_cita_mecanico` y `cancelar_cita_mecanico`: el mecánico ve sus citas o la agenda del
+  taller y agenda, mueve o cancela las suyas. Funciona sin señal. El teléfono del cliente solo se ve en las citas propias o sin asignar.
+
+### Fotos en la nube
+- Las fotos nuevas de la orden y del presupuesto tomadas en el Taller suben al almacén privado y se ven en todos los dispositivos
+  (`agregar_foto_taller`, `quitar_foto_taller`: quitar es solo del administrador). Sin señal se ven con «Subiendo…» y suben solas.
+- Ajustes: «Subir a la nube las fotos de este teléfono (N)» (`fotos-migrar.js`). Repetir no duplica; la copia del teléfono se quita solo
+  cuando el servidor confirma la foto. Una foto que no es JPEG y no se puede convertir se queda en el teléfono.
+- Foto opcional en el trabajo rápido (`agregar_foto_trabajo_rapido`), visible en «Por confirmar».
+
+### Cobro de la orden y cierre de caja (cambios 12 y 13)
+- Una orden cobrada dice cómo se registró en la nube; cambiar «Contado / Crédito» después ya no aparenta otro cobro. «Finalizar» confirma
+  montos antes de cobrar. Las órdenes entregadas sin cobrar se avisan y se pueden filtrar.
+- Cierre de caja de cualquier día: ver, enviar por WhatsApp e imprimir.
+
+### Mano de obra, repuestos, proveedores y costos (cambios 14, 15 y 16)
+- El resumen por mecánico separa mano de obra y repuestos; en «Cobrar servicio» se elige si el renglón es servicio del taller o producto.
+- Proveedor e historial de compras por repuesto en «＋ Entrada», y aviso cuando el costo sube o baja respecto de la última compra.
+
+### Pruebas y versión
+- SQL: `pruebas/sync/correr-sql.sh 17b` y `17c`. Node: `b17b-*` y `b17c-*`. Navegador: `b17b-citas-app-real`, `b17b-fotos-app-real`,
+  `b17c-cobro-cierre-app-real`, `b17c-inventario-app-real` y `b17-cliente-3161-con-17a` (un 3.16.1 contra la base con 17a, 17b y 17c).
+- Contratos nuevos `01-pwa-3.17.1`, `16i-alcance-3.17.1` y `26h-manifest-3.17.1`; los de 3.17.0 corren sobre la instantánea `b8f414e`.
+- La base local del navegador sigue en la versión 2 (3.17.0): la vuelta atrás de los clientes es la build «3.16.2-vuelta».
+- Cachés `entimotors-v3.17.1` (Taller) y `entimotors-mitrabajo-v3.17.1` (Mi Trabajo).
+
 ## 3.17.0 — parte B: entradas, reabrir orden, trabajos rápidos (noviembre de 2026)
 
 > **Alcance: base de datos, backend y frontends.** Migración nueva `sync-17a-parte-b.sql` (rollback `sync-17a-rollback.sql`) y

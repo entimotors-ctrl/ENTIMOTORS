@@ -3438,7 +3438,7 @@ async function renderCitasMecanico(citas, nombreCliente, telCliente) {
     clienteId: null, mecanicoId: o.params.p_para_mi ? currentUser?.perfilId : null, mecanico: "", esMia: true }));
   const lista = [...((!nube || filtroCitasMec === "mias") ? abiertas.filter(esMia) : abiertas), ...rechazadasSinCopia];
   if (!lista.length) {
-    cont.innerHTML = `<div class="card"><p style="color:var(--text-muted); margin:0;">${nube && filtroCitasMec === "taller" ? "No hay citas en los próximos 30 días." : "No tienes citas pendientes."}</p></div>`;
+    cont.innerHTML = `<div class="card"><p style="color:var(--text-muted); margin:0;">${nube && filtroCitasMec === "taller" ? "No hay citas en los próximos 30 días." : nube ? "No tienes citas pendientes." : "No hay citas en este dispositivo."}</p></div>`;
     return;
   }
   const grupos = nube ? CitasMecanico.agruparAgenda(lista.map((c) => ({ ...c, esMia: esMia(c) })), FechaNegocio.hoy())
@@ -9845,7 +9845,7 @@ alHacerClicUnaVez(document.getElementById("btnForzarActualizacion"), buscarActua
    fecha e identificador, para que al restaurarlo se sepa exactamente de dónde
    salió y si el esquema es compatible. */
 
-const VERSION_APP = "3.17.0";
+const VERSION_APP = "3.17.1";
 const VERSION_RESPALDO = 2; // formato del archivo, no de la app
 
 async function armarRespaldo() {

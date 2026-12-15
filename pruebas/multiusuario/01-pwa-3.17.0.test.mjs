@@ -3,6 +3,8 @@
 // 21 etiquetas ?v=, 20 entradas versionadas del SHELL (25 en total; 3.17.0 no añade scripts: la parte B va en app.js, index.html,
 // sync-*.js y pin-ui.js) y las versiones anteriores (3.16.1, 3.16.0, 3.15.1, 3.15.0…) como «versiones viejas»: sus cachés se borran al
 // activar la nueva.
+// 3.17.1: este es el CONTRATO de la release 3.17.0 → se ejecuta, sin cambiar una aserción, contra la instantánea del commit b8f414e (PRIMER import).
+import "./helpers/usar-3170.mjs";
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { leer } from "./helpers/entorno.mjs";

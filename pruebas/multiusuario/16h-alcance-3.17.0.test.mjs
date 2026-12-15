@@ -2,6 +2,9 @@
 // sobre d991c05, etc. Guardas de que README, CHANGELOG y panel técnico de 3.17.0 (1) dicen la versión y las cachés REALES del código,
 // (2) describen el alcance real —base de datos (sync-17a), backend (pin.ts) y frontends; entradas, reabrir orden, trabajos rápidos—,
 // (3) no llevan datos privados y (4) conservan la historia de 3.16.1 hacia atrás tal cual se publicó.
+// 3.17.1: contrato de 3.17.0 → se ejecuta sobre la instantánea del commit b8f414e (PRIMER import). Única aserción ajustada: ya no corre sobre el
+// árbol de trabajo. El de 3.17.1 está en 16i-alcance-3.17.1.
+import "./helpers/usar-3170.mjs";
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -16,8 +19,8 @@ const PRIVADO = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|AD
 const ANTES = (f) => fs.readFileSync(path.join(raiz3161(), "taller-demo", f), "utf8");
 
 describe("README.md · 3.17.0", () => {
-  test("se ejecuta sobre el árbol de trabajo; versión 3.17.0 en el README, en app.js, en la caché y en el panel técnico", () => {
-    assert.equal(RELEASE_CONGELADA, null); assert.equal(VERSION, "3.17.0"); assert.equal(CACHE, "entimotors-v3.17.0");
+  test("se ejecuta sobre la instantánea de 3.17.0 (b8f414e); versión 3.17.0 en el README, en app.js, en la caché y en el panel técnico", () => {
+    assert.equal(RELEASE_CONGELADA, "3.17.0"); assert.equal(VERSION, "3.17.0"); assert.equal(CACHE, "entimotors-v3.17.0");
     assert.match(README, /\*\*Versión actual:\*\* 3\.17\.0 ·/);
     assert.equal((/<span class="version" id="version">([^<]*)<\/span>/.exec(PANEL) || [])[1], "3.17.0");
   });
