@@ -1,5 +1,28 @@
 # Registro de cambios · ENTIMOTORS OS
 
+## 3.17.2 — rendimiento del mecánico, Taller/Negocio por renglón y el cajero crea productos (diciembre de 2026)
+
+> **Alcance: base de datos y frontends** (el backend es el de 3.17.1). Migraciones nuevas `sync-17d-rendimiento-mecanico.sql` y
+> `sync-17e-inventario-cajero.sql`, cada una con su rollback. Se aplican en Supabase, en ese orden y después de 17c, ANTES de publicar
+> cualquier cliente 3.17.2 (Mi Trabajo pide `mi_rendimiento`; el cajero necesita las políticas de 17e). La base local no cambia.
+
+### Mi rendimiento del mecánico (pedidos 17 y 22)
+- `mi_rendimiento(p_desde, p_hasta)`: solo lo del mecánico que pregunta, solo lectura, rango máximo de 400 días. Mi Trabajo lo muestra
+  con Hoy / Semana / Mes, cantidad y precio, y guarda la última respuesta para verla sin señal.
+
+### Taller y Negocio (pedidos 19, 20, 21 y 24)
+- `FinanzasCalc.ladoRenglonVenta`: la mano de obra va a Taller y el repuesto a Negocio, también en las órdenes de taller y en las ventas
+  pasadas. Un renglón viejo sin tipo ni producto no se adivina. Los cuadros abren la lista de lo que suman; periodo «Ayer».
+
+### El cajero crea productos (pedido 23, opción A)
+- Políticas `inventario_crea`, `inventario_edita` y `categorias_crea` para administrador o cajero; guardia `inventario_guardia_cajero`
+  (precio y costo de un producto existente, solo el administrador); `registrar_stock_inicial` acepta al cajero. En la app,
+  `puedeEscribir(rol, op)` y precio/costo bloqueados al editar.
+
+### Pruebas y versión
+- SQL: `pruebas/sync/correr-sql.sh 17d` y `17e`. Navegador: `b19-rendimiento-3172-app-real`, `b20-inventario-cajero-3172-app-real`.
+  Multiusuario: `27-taller-negocio-3172`, `01-pwa-3.17.2`, `16j-alcance-3.17.2`, `26i-manifest-3.17.2`. Caché `entimotors-v3.17.2`.
+
 ## 3.17.1 — citas del mecánico, fotos en la nube, cobros claros y proveedores (diciembre de 2026)
 
 > **Alcance: base de datos y frontends** (el backend es el de 3.17.0). Migraciones nuevas `sync-17b-citas-fotos.sql` y
