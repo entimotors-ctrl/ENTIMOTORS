@@ -60,23 +60,23 @@ for (const nav of NAVS) {
       } finally { await d.cerrar(); }
     });
 
-    test("D-4 del lado del cliente: un cajero no puede guardar el maestro de inventario (bloqueado antes de tocar la red)", async () => {
+    test("D-4 del lado del cliente: un mecánico no puede guardar el maestro de inventario (bloqueado antes de tocar la red; el cajero sí desde 3.17.2, ver b20)", async () => {
       pila.limpiar();
       const d = await abrirDispositivo({ navegador: nav, nombre: `app-real-inv-cajero-${nav}`, pagina: "index.html", real: true });
       try {
         const r = await d.eval(async (a) => {
           window.SupabaseCliente.sesion = function () { return { access_token: a.token }; };
-          window.SupabaseCliente.estado = function () { return { activo: true, conSesion: true, usuario: "cajero@example.test" }; };
+          window.SupabaseCliente.estado = function () { return { activo: true, conSesion: true, usuario: "mecanico@example.test" }; };
           window.SupabaseCliente.refrescarSesion = async function () { return { ok: true }; };
-          currentUser = { uid: a.id, nombre: "Caja", rol: "cajero", origen: "supabase", activo: true, perfilId: null, user: null };
-          await prepararModoNube({ rol: "cajero", origen: "supabase", activo: true, uid: a.id });
+          currentUser = { uid: a.id, nombre: "Mec", rol: "mecanico", origen: "supabase", activo: true, perfilId: a.id, user: null };
+          await prepararModoNube({ rol: "mecanico", origen: "supabase", activo: true, uid: a.id, perfilId: a.id });
 
           let lanzo = false;
           try { await DB.save("inventario", { nombre: "No debería guardarse", modelo: "", cantidad: 1, precio: 1, precioVenta: 1, costoCompra: 1, stockMinimo: 1, codigoBarras: "", categoriaId: null, publicarEnWeb: false, foto: null }); }
           catch (e) { lanzo = true; }
           const cola = await syncBd.outbox.todos();
           return { lanzo, colaVacia: cola.length === 0 };
-        }, { token: pila.jwt(PERFILES.cajero), id: PERFILES.cajero });
+        }, { token: pila.jwt(PERFILES.mecanico), id: PERFILES.mecanico });
 
         assert.equal(r.lanzo, true, "DB.save bloqueado localmente (puedeEscribirEntidadNube) debe impedir el guardado");
         assert.equal(r.colaVacia, true, "nada se encoló: el bloqueo es ANTES de tocar la red, no un rechazo del servidor");

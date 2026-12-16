@@ -101,13 +101,15 @@ describe("calcularProduccion · venta rápida repartida por renglón", () => {
     assert.equal(r.detalle.ventasTaller[0].origen, "credito");
   });
 
-  test("las órdenes no cambian: taller entera al Taller, «negocio» entera al Negocio; Total = Taller + Negocio sin duplicar", async () => {
+  test("PEDIDO 24 · orden de taller: su mano de obra al Taller y sus repuestos al Negocio; «negocio» entera al Negocio; Total sin duplicar", async () => {
     const fin = (o) => ({ finalizada: true, finalizadoEn: t, ...o });
     const { r } = await calcular({
       ordenes: [fin({ id: 1, mecanicoId: MEC, mecanico: "Ana", items: [{ tipo: "mano_obra", cantidad: 1, precio: 300 }, { tipo: "repuesto_inventario", cantidad: 1, precio: 200 }] }),
                 fin({ id: 2, origenTrabajo: "negocio", items: [{ tipo: "mano_obra", cantidad: 1, precio: 100 }] })],
       ventas: [venta({ id: 8, items: [{ tipo: "repuesto_manual", cantidad: 1, precio: 50 }] })] });
-    assert.equal(r.taller, 500); assert.equal(r.negocio, 150); assert.equal(r.total, 650);
+    assert.equal(r.taller, 300); assert.equal(r.negocio, 350); assert.equal(r.total, 650);
+    assert.deepEqual([r.tallerOrdenes, r.negocioRepuestosOrdenes, r.negocioOrdenes], [300, 200, 100]);
+    assert.equal(r.detalle.repuestosOrdenes[0].o.id, 1);
     const ana = r.porMecanico[0]; assert.deepEqual([ana.completados, ana.manoObra, ana.repuestos, ana.producido], [1, 300, 200, 500]);
   });
 });
@@ -125,22 +127,24 @@ describe("PEDIDO 20 · tocar «Taller» / «Negocio» abre la lista y su suma es
   }
   const montos = (html) => [...html.matchAll(/<b style="white-space:nowrap;">L\.?\s?([\d,]+(?:\.\d+)?)<\/b>/g)].map((m) => Number(m[1].replace(/,/g, "")));
 
-  test("Taller: la orden de taller + la mano de obra de la venta rápida; nada del negocio", async () => {
+  test("Taller: la MANO DE OBRA de la orden de taller + la de la venta rápida; ni sus repuestos ni nada del negocio", async () => {
     const { e, r } = await preparar();
-    assert.equal(r.taller, 670); assert.equal(r.negocio, 120);
+    assert.equal(r.taller, 550); assert.equal(r.negocio, 240);
     await e.win.abrirDetalleArea("taller", r, ...rango);
     const html = e.win.document.getElementById("mecTrabajoLista").innerHTML;
-    assert.equal(montos(html).reduce((s, x) => s + x, 0), 670, html);
+    assert.equal(montos(html).reduce((s, x) => s + x, 0), 550, html);
     assert.match(html, /Orden #1/); assert.doesNotMatch(html, /Orden #2/); assert.match(html, /Trabajo rápido X/); assert.doesNotMatch(html, /Tornillo/);
+    assert.doesNotMatch(html, /Filtro/, "el repuesto de la orden de taller ya no sale en Taller");
     assert.match(e.win.document.getElementById("mecTrabajoNombre").textContent, /Taller/);
     assert.ok(e.win.document.getElementById("modalMecanicoTrabajo").classList.contains("active"));
   });
 
-  test("Negocio: la orden «negocio» + solo los repuestos de la venta rápida", async () => {
+  test("Negocio: los repuestos de la orden de taller + la orden «negocio» + solo los repuestos de la venta rápida", async () => {
     const { e, r } = await preparar();
     await e.win.abrirDetalleArea("negocio", r, ...rango);
     const html = e.win.document.getElementById("mecTrabajoLista").innerHTML;
-    assert.equal(montos(html).reduce((s, x) => s + x, 0), 120, html);
-    assert.match(html, /Orden #2/); assert.match(html, /Tornillo/); assert.doesNotMatch(html, /Trabajo rápido X/); assert.doesNotMatch(html, /Orden #1/);
+    assert.equal(montos(html).reduce((s, x) => s + x, 0), 240, html);
+    assert.match(html, /Orden #2/); assert.match(html, /Tornillo/); assert.doesNotMatch(html, /Trabajo rápido X/);
+    assert.match(html, /Repuestos de órdenes de taller/); assert.match(html, /Orden #1/); assert.match(html, /Filtro/); assert.doesNotMatch(html, />MO ·/, "la mano de obra de la orden no sale en Negocio");
   });
 });

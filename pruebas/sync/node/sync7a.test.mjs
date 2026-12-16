@@ -64,14 +64,19 @@ describe("SYNC-7A · sync-mappers.js — mapper \"inventario\" (solo el maestro,
     assert.equal(inv.aCloud({ nombre: "x" }).foto_url, null, "sin foto: null, no undefined (columnasNube lo necesita explícito)");
   });
 
-  test("puedeEscribir (D-4): solo admin edita inventario y categorias_inv en modo nube; cajero y mecánico no", () => {
+  test("puedeEscribir (D-4 + 3.17.2/sync-17e): admin todo; cajero crea/edita productos y crea categorías; mecánico nada", () => {
     for (const m of [inv, cat]) {
       assert.equal(typeof m.puedeEscribir, "function", "el mapper debe declarar la regla (ver app.js, puedeEscribirEntidadNube)");
-      assert.equal(m.puedeEscribir("admin"), true);
-      assert.equal(m.puedeEscribir("cajero"), false);
-      assert.equal(m.puedeEscribir("mecanico"), false);
-      assert.equal(m.puedeEscribir(undefined), false);
+      for (const op of ["crear", "editar", "borrar"]) {
+        assert.equal(m.puedeEscribir("admin", op), true);
+        assert.equal(m.puedeEscribir("mecanico", op), false);
+        assert.equal(m.puedeEscribir(undefined, op), false);
+      }
+      assert.equal(m.puedeEscribir("cajero", "crear"), true, "el cajero crea (pedido 23, opción A)");
+      assert.equal(m.puedeEscribir("cajero", "borrar"), false, "borrar sigue siendo del administrador");
     }
+    assert.equal(inv.puedeEscribir("cajero", "editar"), true, "edita datos del producto (precio/costo los cuida app.js + la nube)");
+    assert.equal(cat.puedeEscribir("cajero", "editar"), false, "renombrar categorías, solo el administrador");
   });
 
   test('"inventario" está en ENTIMOTORS_SYNC_ORDEN, después de "categorias_inv" (de la que depende por fk)', () => {

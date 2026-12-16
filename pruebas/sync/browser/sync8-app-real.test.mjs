@@ -213,11 +213,12 @@ for (const nav of NAVS) {
         const rep = (await DB.getAll("inventario")).find((x) => x.uid === a.uid);
         const prod = await calcularProduccion(a.hoy, a.hoy);
         return { items: o.items.map((it) => [it.nombre, it.cantidad, it.precio, it.origenInventarioId === rep.id]), finalizada: o.finalizada, conFecha: !!o.finalizadoEn,
-          stockLocal: rep.cantidad, taller: prod.taller, porMec: prod.porMecanico.map((p) => [p.mecanicoId, p.completados, p.producido]) };
+          stockLocal: rep.cantidad, taller: prod.taller, negocio: prod.negocio, porMec: prod.porMecanico.map((p) => [p.mecanicoId, p.completados, p.producido]) };
       }, { uid: INV, hoy }));
       assert.deepEqual(rb.items.sort(), [["Filtro app 8", 2, 150, true], ["Mano de obra", 1, 200, false]].sort());
       assert.equal(rb.finalizada, true); assert.equal(rb.conFecha, true);
-      assert.equal(rb.taller, 500); assert.deepEqual(rb.porMec, [[PERFILES.mecanico, 1, 500]]);
+      // 3.17.2 (pedido 24): de la orden de taller, al Taller la mano de obra; el repuesto, al Negocio (lo producido del mecánico sigue entero)
+      assert.equal(rb.taller, 200); assert.equal(rb.negocio, 300); assert.deepEqual(rb.porMec, [[PERFILES.mecanico, 1, 500]]);
       assert.equal(rb.stockLocal, 8); assert.equal(uno(`select cantidad::int from public.inventario where id = '${INV}'`), "8", "bajar los ítems no descontó otra vez");
       assert.equal(invariantes(), "[]");
     });

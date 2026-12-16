@@ -1,4 +1,4 @@
-// 3.17.2 · pedidos 17, 19, 20 y 21 con la APP REAL (Taller y Mi Trabajo en Chromium) contra PostgREST/Postgres reales (cadena + 17d).
+// 3.17.2 · pedidos 17, 19, 20, 21 y 24 con la APP REAL (Taller y Mi Trabajo en Chromium) contra PostgREST/Postgres reales (cadena + 17d).
 //   17: Mi Trabajo muestra «Mi rendimiento» (Hoy/Semana/Mes) con lo que hizo el mecánico, solo lectura, desde mi_rendimiento.
 //   19/21: un trabajo rápido confirmado y la mano de obra de venta rápida van a «Taller»; el repuesto a «Negocio».
 //   20: tocar «Taller» / «Negocio» abre la lista; su suma es el número del cuadro.
@@ -74,16 +74,16 @@ for (const nav of NAVS) {
           const html = document.getElementById("mecTrabajoLista").innerHTML;
           const suma = [...html.matchAll(/<b style="white-space:nowrap;">L\.?\s?([\d,]+(?:\.\d+)?)<\/b>/g)].reduce((s, m) => s + Number(m[1].replace(/,/g, "")), 0);
           document.getElementById("btnCerrarMecTrabajo").click();
-          return { suma, titulo: document.getElementById("mecTrabajoNombre").textContent, tieneTrabajo: /Trabajo rápido/.test(html), tieneEspejo: /Espejo de fuera/.test(html), tieneLavado: /Lavado/.test(html) };
+          return { suma, titulo: document.getElementById("mecTrabajoNombre").textContent, tieneTrabajo: /Trabajo rápido/.test(html), tieneEspejo: /Espejo de fuera/.test(html), tieneLavado: /Lavado/.test(html), tieneFiltro: /Filtro b19/.test(html) };
         };
         const mec = p.porMecanico.find((m) => m.nombre === "Mec Uno");
         return { taller: p.taller, negocio: p.negocio, mec: mec && [mec.completados, mec.manoObra, mec.producido], t: await leer("taller"), n: await leer("negocio") };
       }, null, { plazoMs: 60000 });
-      assert.equal(r.taller, 520 + 250 + 150, "orden completa 520 + trabajo rápido 250 + mano de obra de la caja 150");
-      assert.equal(r.negocio, 80, "solo el repuesto de fuera");
+      assert.equal(r.taller, 400 + 250 + 150, "mano de obra de la orden 400 + trabajo rápido 250 + mano de obra de la caja 150");
+      assert.equal(r.negocio, 120 + 80, "pedido 24: el filtro de la orden de taller + el repuesto de fuera");
       assert.deepEqual(r.mec, [2, 400 + 250, 520 + 250], "el trabajo rápido suma al mecánico; la venta sin mecánico no");
-      assert.equal(r.t.suma, r.taller); assert.ok(r.t.tieneTrabajo && r.t.tieneLavado && !r.t.tieneEspejo, JSON.stringify(r.t));
-      assert.equal(r.n.suma, r.negocio); assert.ok(r.n.tieneEspejo && !r.n.tieneLavado, JSON.stringify(r.n));
+      assert.equal(r.t.suma, r.taller); assert.ok(r.t.tieneTrabajo && r.t.tieneLavado && !r.t.tieneEspejo && !r.t.tieneFiltro, JSON.stringify(r.t));
+      assert.equal(r.n.suma, r.negocio); assert.ok(r.n.tieneEspejo && r.n.tieneFiltro && !r.n.tieneLavado, JSON.stringify(r.n));
     });
 
     test("PEDIDO 17 · Mi Trabajo: «Mi rendimiento» muestra lo suyo con cantidad y precio, sin repuestos y sin botones para cambiar nada", async () => {
