@@ -87,7 +87,7 @@ for (const nav of NAVS) {
         await window.__esperar(() => document.getElementById("modalRepuesto").classList.contains("active"));
         const pre = document.getElementById("repuestoPrecio"), cos = document.getElementById("repuestoCosto");
         const ui = { precioRO: pre.readOnly, costoRO: cos.readOnly, nota: getComputedStyle(document.getElementById("repuestoPrecioNota")).display !== "none",
-          notaTxt: document.getElementById("repuestoPrecioNota").textContent };
+          notaTxt: document.getElementById("repuestoPrecioNota").textContent, titulo: document.getElementById("repuestoTitulo").textContent };
         document.getElementById("repuestoNombre").value = "Bujía NGK b20";
         pre.value = "1"; cos.value = "1";           // aunque alguien fuerce el valor, se guarda el que ya tenía
         document.getElementById("btnGuardarRepuesto").click();
@@ -97,6 +97,7 @@ for (const nav of NAVS) {
       });
       assert.deepEqual([r.ui.precioRO, r.ui.costoRO, r.ui.nota], [true, true, true], JSON.stringify(r.ui));
       assert.match(r.ui.notaTxt, /solo los cambia el administrador/);
+      assert.equal(r.ui.titulo, "Editar repuesto");
       assert.ok(r.cola); assert.deepEqual(r.mala, [], "la nube no rechazó la edición");
       assert.deepEqual(r.local, ["Bujía NGK b20", 85, 40]);
       assert.equal(uno(`select nombre || '|' || precio_venta::int || '|' || costo_compra::int || '|' || cantidad::int from public.inventario where id = '${U(2001)}'`), "Bujía NGK b20|85|40|10");

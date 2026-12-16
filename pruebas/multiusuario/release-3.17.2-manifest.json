@@ -24,8 +24,8 @@
   "runtime_files": [
     {
       "path": "taller-demo/app.js",
-      "sha256": "508f7bcb5c2cbf624efe1efc29bc834194226e2dab9de5912014c9e6349964d0",
-      "bytes": 686904
+      "sha256": "e9f1fcdaffd7f05f0e7c6e8f3a7f899be4c722cfb93d187478c09ba0afb94266",
+      "bytes": 687057
     },
     {
       "path": "taller-demo/auth.js",
@@ -129,8 +129,8 @@
     },
     {
       "path": "taller-demo/index.html",
-      "sha256": "5df5e90e90033b154f9b2f634646abce94c7636a76a7cc95ae5741deb39b126a",
-      "bytes": 319667
+      "sha256": "1b22b499aa076550eafe00732aef57b50c9eeeaf971adbe0b691f495a0a458d3",
+      "bytes": 319687
     },
     {
       "path": "taller-demo/manifest.json",
@@ -293,8 +293,8 @@
     },
     {
       "path": "pruebas/sync/browser/b20-inventario-cajero-3172-app-real.test.mjs",
-      "sha256": "eec13c41059684fc904218eb75df57067d594c12346438c54ad3cc87fd490eac",
-      "bytes": 8975
+      "sha256": "651bdd3ba7c0357df1b7863dce6d598fc445b98d39acb8c87861e0f450213ac2",
+      "bytes": 9090
     },
     {
       "path": "pruebas/sync/browser/lib/pila.mjs",

@@ -7638,6 +7638,7 @@ document.getElementById("btnEditarRepuesto").addEventListener("click", async () 
   const r = await DB.get("inventario", repDetalleActualId);
   if (!r) return;
   repuestoEditId = r.id;
+  document.getElementById("repuestoTitulo").textContent = "Editar repuesto";
   document.getElementById("repuestoNombre").value = r.nombre || "";
   document.getElementById("repuestoModelo").value = r.modelo || "";
   document.getElementById("repuestoCantidad").value = r.cantidad || 0;
@@ -7668,6 +7669,7 @@ function marcarPrecioEditable(si) {
 }
 document.getElementById("btnNuevoRepuesto").addEventListener("click", async () => {
   repuestoEditId = null;
+  document.getElementById("repuestoTitulo").textContent = "Nuevo repuesto";
   ["repuestoNombre", "repuestoModelo", "repuestoPrecio", "repuestoCodigoBarras"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("repuestoCantidad").value = 1;
   marcarCantidadEditable(true);
