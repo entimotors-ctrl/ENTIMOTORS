@@ -1,5 +1,21 @@
 # Registro de cambios · ENTIMOTORS OS
 
+## 3.17.3 — kilometraje entero y órdenes detenidas que se recuperan solas (diciembre de 2026)
+
+> **Alcance: solo frontends** (la base de datos es la de 3.17.2 y el backend el de 3.17.1). La base local no cambia.
+
+### Pedido 25: «No se agregó: depende de un registro que la nube rechazó»
+- Causa: `motos.km` y `ordenes.km_salida` son enteros en la nube; un kilometraje con decimales hacía que la nube rechazara la moto y la
+  orden quedaba detenida detrás (con lo que se le agregaba).
+- `kmEntero` en `sync-mappers.js` (sube siempre entero); `leerKm` en `app.js`; los cuatro campos de km con `step="1"` e `inputmode="numeric"`.
+- `SyncEngine.repararRechazadas()` + `mapper.repararRechazada(op)`: al arrancar se reenvía corregida la operación rechazada por un km
+  con decimales y, en cadena, las que se detuvieron solo por depender de ella. Lo demás sigue en «Por revisar».
+- `toast(msg, kind, alTocar)`: el aviso de un rechazo abre «⚠ Por revisar».
+
+### Pruebas y versión
+- Navegador: `b21-km-entero-3173-app-real`. Multiusuario: `01-pwa-3.17.3`, `16k-alcance-3.17.3`, `26j-manifest-3.17.3`
+  (los contratos de 3.17.2 se comprueban sobre su commit `2a159e2`). Caché `entimotors-v3.17.3`.
+
 ## 3.17.2 — rendimiento del mecánico, Taller/Negocio por renglón y el cajero crea productos (diciembre de 2026)
 
 > **Alcance: base de datos y frontends** (el backend es el de 3.17.1). Migraciones nuevas `sync-17d-rendimiento-mecanico.sql` y

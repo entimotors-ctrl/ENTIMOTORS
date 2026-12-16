@@ -8,34 +8,37 @@ import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { RAIZ } from "./helpers/entorno.mjs";
 import { raiz3171, COMMIT_3171 } from "./helpers/congelado-3.17.1.mjs";
+// 3.17.3: este freeze se comprueba contra la 3.17.2 PUBLICADA (commit 2a159e2). Las aserciones no cambian: solo de DÓNDE se leen los archivos.
+import { raiz3172, archivosDe3172, COMMIT_3172 } from "./helpers/congelado-3.17.2.mjs";
+const R = raiz3172();
 
 const F = "pruebas/multiusuario/release-3.17.2-manifest.json";
-const M = JSON.parse(fs.readFileSync(path.join(RAIZ, F), "utf8"));
-const leerR = (p) => fs.readFileSync(path.join(RAIZ, p), "utf8");
+const M = JSON.parse(fs.readFileSync(path.join(R, F), "utf8"));
+const leerR = (p) => fs.readFileSync(path.join(R, p), "utf8");
 const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
 const git = (...a) => spawnSync("git", ["-C", RAIZ, ...a], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
 const SQL = ["17d-rendimiento-mecanico", "17d-rollback", "17e-inventario-cajero", "17e-rollback"].map((f) => `taller-demo/supabase/sync/sync-${f}.sql`);
 
 describe("release 3.17.2 · manifest cerrado de la fuente", () => {
   test("MATCH: cada archivo listado existe con su SHA-256 y su tamaño", () => {
-    const r = spawnSync(process.execPath, [path.join(RAIZ, "pruebas/multiusuario/verificar-backend-manifest.mjs"), "--raiz", RAIZ, "--manifest", F], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, [path.join(RAIZ, "pruebas/multiusuario/verificar-backend-manifest.mjs"), "--raiz", R, "--manifest", F], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stdout); assert.match(r.stdout, /^MATCH \d+ archivos/m);
-    for (const e of M.database_files) assert.ok(sha(path.join(RAIZ, e.path)) === e.sha256, e.path);
+    for (const e of M.database_files) assert.ok(sha(path.join(R, e.path)) === e.sha256, e.path);
   });
   test("versión, base (98d1926) y matriz = lo que dice el código; la base local del navegador NO cambia respecto de 3.17.1", () => {
     assert.equal(M.version, "3.17.2"); assert.equal(M.base_commit, COMMIT_3171);
     assert.deepEqual([M.version_matrix.VERSION_APP, M.version_matrix.CACHE_NAME, M.version_matrix.panel_tecnico], ["3.17.2", "entimotors-v3.17.2", "3.17.2"]);
     assert.deepEqual([M.version_matrix.index_html_query_v, M.version_matrix.sw_shell_query_v, M.version_matrix.sw_shell_total, M.version_matrix.sync_db_version], [23, 22, 27, 2]);
-    assert.equal(sha(path.join(RAIZ, "taller-demo/sync-db.js")), sha(path.join(raiz3171(), "taller-demo/sync-db.js")), "volver a la 3.17.1 sigue sirviendo");
+    assert.equal(sha(path.join(R, "taller-demo/sync-db.js")), sha(path.join(raiz3171(), "taller-demo/sync-db.js")), "volver a la 3.17.1 sigue sirviendo");
   });
   test("runtime_files = todo taller-demo/ salvo supabase/ y documentación; sin archivos nuevos respecto de 3.17.1", () => {
-    assert.deepEqual(M.runtime_files.map((e) => e.path), git("ls-files", "taller-demo").filter((p) => !p.startsWith("taller-demo/supabase/") && !/^taller-demo\/(README|CHANGELOG)\.md$/.test(p)));
+    assert.deepEqual(M.runtime_files.map((e) => e.path), archivosDe3172("taller-demo").sort().filter((p) => !p.startsWith("taller-demo/supabase/") && !/^taller-demo\/(README|CHANGELOG)\.md$/.test(p)));
     assert.deepEqual(M.runtime_files.filter((e) => !fs.existsSync(path.join(raiz3171(), e.path))).map((e) => e.path), []);
   });
   test("base de datos: solo 17d y 17e (lo anterior intacto); backend: sin cambios", () => {
     assert.deepEqual(M.database_files.map((e) => e.path), SQL);
-    assert.deepEqual(git("diff", "--name-only", COMMIT_3171, "--", "taller-demo/supabase").sort(), SQL);
-    assert.deepEqual(M.backend_files, []); assert.deepEqual(git("diff", "--name-only", COMMIT_3171, "--", "api-server"), []);
+    assert.deepEqual(git("diff", "--name-only", COMMIT_3171, COMMIT_3172, "--", "taller-demo/supabase").sort(), SQL);
+    assert.deepEqual(M.backend_files, []); assert.deepEqual(git("diff", "--name-only", COMMIT_3171, COMMIT_3172, "--", "api-server"), []);
   });
   test("la lista del Taller es la del build (31) y no publica nada técnico", () => {
     const lista = /^PUBLICAR=\(([\s\S]*?)\)/m.exec(leerR("taller-demo/hacer-build-taller.sh"))[1].split(/\s+/).filter((x) => /\.(html|json|js|png)$/.test(x)).sort();

@@ -1,6 +1,8 @@
 // PWA / cache 3.17.2 (árbol de trabajo): versionado coherente, SHELL, service worker (estático Y ejecutado) y mutantes.
 // Mismas comprobaciones que 01-pwa-3.17.1 (que sigue vigilando esa release sobre el commit 98d1926), con el contrato de 3.17.2: 23 etiquetas
 // ?v=, 22 entradas versionadas del SHELL (27 en total; 3.17.2 no agrega scripts).
+// 3.17.3: este es el CONTRATO de la release 3.17.2 → se ejecuta, sin cambiar una aserción, contra la instantánea del commit 2a159e2 (PRIMER import).
+import "./helpers/usar-3172.mjs";
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { leer } from "./helpers/entorno.mjs";

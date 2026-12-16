@@ -1,0 +1,357 @@
+{
+  "format": "entimotors-release-freeze/1",
+  "version": "3.17.3",
+  "phase": "RELEASE-3.17.3",
+  "base_commit": "2a159e290f99fa9609734dddda158e8561eb8727",
+  "branch": "feat/3.17.1",
+  "scope": "release 3.17.3: solo frontends (base de datos la de 3.17.2, backend el de 3.17.1). Pedido 25: kilometraje entero, reenvío de lo que quedó detenido por un km con decimales y aviso que abre Por revisar",
+  "version_matrix": {
+    "VERSION_APP": "3.17.3",
+    "CACHE_NAME": "entimotors-v3.17.3",
+    "CACHE_NAME_MI_TRABAJO": "entimotors-mitrabajo-v3.17.3 (derivado por el build)",
+    "index_html_query_v": 23,
+    "sw_shell_query_v": 22,
+    "sw_shell_total": 27,
+    "panel_tecnico": "3.17.3",
+    "sync_db_version": 2,
+    "base_de_datos": "sin cambios (la de 3.17.2: hasta sync-17e)",
+    "backend": "el de 3.17.1, sin cambios",
+    "no_se_cambia": [
+      "app.js versionApp \"3.13.0\" (procedencia de los datos 3.13 del importador)",
+      "cabeceras históricas «(3.14.0 · SYNC-x)» de los módulos y comentarios de sw.js"
+    ]
+  },
+  "runtime_files": [
+    {
+      "path": "taller-demo/app.js",
+      "sha256": "37c8c324c5eb47906a3dc872f65b4c01cf95dac06aa0f4e5b092fcad24140c86",
+      "bytes": 688643
+    },
+    {
+      "path": "taller-demo/auth.js",
+      "sha256": "56fcc9ccaded1535bda475bedad8dfa906d893bcd4725b64fcd27a68354d7950",
+      "bytes": 17412
+    },
+    {
+      "path": "taller-demo/build-mecanicos/_headers",
+      "sha256": "ae57bedbe84d365de9aa67f0f23d24806f5132b21a2c87a45b77c7d6dcb3bb73",
+      "bytes": 798
+    },
+    {
+      "path": "taller-demo/build-mecanicos/build-target.js",
+      "sha256": "ee3640821f2483b19fda1315c6b0012dd954a397ffdb092d40f5f62712c4bd1f",
+      "bytes": 208
+    },
+    {
+      "path": "taller-demo/build-mecanicos/manifest.json",
+      "sha256": "c26ed7840ee0250d7f6552ce8369d831dd82ba995fcc47274a3b5772c8f1deeb",
+      "bytes": 715
+    },
+    {
+      "path": "taller-demo/build-target.js",
+      "sha256": "b943b38532811fa50be5c7c4f7754cf194bc8af638be9d8189628b6e2714cdce",
+      "bytes": 1581
+    },
+    {
+      "path": "taller-demo/citas-mecanico.js",
+      "sha256": "06eb043145d58e4e87cf3aaf12db69f3cb0c6588bd1aeccb69282e3e8f376438",
+      "bytes": 4671
+    },
+    {
+      "path": "taller-demo/config-local.example.js",
+      "sha256": "8d4d1f6e616bb40adaf12d4931486000816affb359c6289b1561bc683bb496b2",
+      "bytes": 1002
+    },
+    {
+      "path": "taller-demo/fecha-negocio.js",
+      "sha256": "4122fbbd50d4b29528630b3111c2f16876d24ad6e38eb6ae03bd30698805756d",
+      "bytes": 9763
+    },
+    {
+      "path": "taller-demo/finanzas-calc.js",
+      "sha256": "a5b60f3675422218d6899396142c1d20b1eaeeac398d5bbad6b84e2560a1489d",
+      "bytes": 11531
+    },
+    {
+      "path": "taller-demo/fotos-avance.js",
+      "sha256": "28d8fe4df9f660c6259415ba836e3eac03c1dca724300029b628d43547d598b4",
+      "bytes": 2658
+    },
+    {
+      "path": "taller-demo/fotos-migrar.js",
+      "sha256": "3c576c968b8086cd2aae70f5d06fed7e4fca43d68aef0f39214bf44b1867d1e4",
+      "bytes": 3532
+    },
+    {
+      "path": "taller-demo/hacer-build-mecanicos.sh",
+      "sha256": "f7f8962c3ece8f1bf36c305ceb65a47d32eb9195a847b9ecb2b906c7570a5467",
+      "bytes": 5078
+    },
+    {
+      "path": "taller-demo/hacer-build-taller.sh",
+      "sha256": "4d88e44958cfe0104a8208df6ddb9958828d3ff1064a4e46ac4ed93d48f66696",
+      "bytes": 3329
+    },
+    {
+      "path": "taller-demo/icons/icon-192-maskable.png",
+      "sha256": "80b3d171e3325a207705b9c25993b0a0004d24ce6556e4f2051b9f210ccd7dee",
+      "bytes": 15141
+    },
+    {
+      "path": "taller-demo/icons/icon-192.png",
+      "sha256": "a0ba3b2bb2da6e77be89d9a8327585766b3a7d0fc617e6a09cff2646e2712803",
+      "bytes": 20035
+    },
+    {
+      "path": "taller-demo/icons/icon-512-maskable.png",
+      "sha256": "19da11c8bf669d79bbad194d8b0c5b147af8a360904b77fb77745198aaffcde7",
+      "bytes": 69811
+    },
+    {
+      "path": "taller-demo/icons/icon-512.png",
+      "sha256": "028475e77655b240c4457f94e386b93029b120d153bcd2a4c3ccafa538204175",
+      "bytes": 94548
+    },
+    {
+      "path": "taller-demo/icons/logo-watermark-doc.png",
+      "sha256": "f3d57e4c3f4b5f3dbd3d9eabd8f9af0dea634f326c226e457459e4caf72a38fe",
+      "bytes": 162214
+    },
+    {
+      "path": "taller-demo/icons/logo-watermark.png",
+      "sha256": "4aa40f666fe981c280729b08b575d885ba1850861b01f5186752dcaaa3bc1733",
+      "bytes": 311256
+    },
+    {
+      "path": "taller-demo/import-313.js",
+      "sha256": "24bcd03ead8594f7d5ae26e0304739a99aa84a5d3d64b3fe2e20dd78cc317047",
+      "bytes": 44804
+    },
+    {
+      "path": "taller-demo/index.html",
+      "sha256": "2dcf17cbe599a1408190d0fe48486c7c8c47cce1037d61c75b487f4c21044537",
+      "bytes": 319803
+    },
+    {
+      "path": "taller-demo/manifest.json",
+      "sha256": "0389761bd3de44a6c2fa3ca93623cd88b7348a397c691fe0334cbe2139c0ae75",
+      "bytes": 709
+    },
+    {
+      "path": "taller-demo/mensajes-fijos.js",
+      "sha256": "88de61ad90487151adc1f9fcc028d7037d21e3cab1831bacfea7cd926be045e9",
+      "bytes": 1543
+    },
+    {
+      "path": "taller-demo/panel-tecnico.html",
+      "sha256": "fa18b323dd90f946613cd8427b182a5c913bd3d3a248bef9e9dad582165a3584",
+      "bytes": 11497
+    },
+    {
+      "path": "taller-demo/pin-ui.js",
+      "sha256": "1cbbf64ea05487653bf58c9fe316cd53e4ac487d76f56052bb90077dfe67cd37",
+      "bytes": 14988
+    },
+    {
+      "path": "taller-demo/recovery.js",
+      "sha256": "ea74ae97d4c282bebc9e0e3372c3c4d233db6ef06f12df43a2b7cb145218beef",
+      "bytes": 13716
+    },
+    {
+      "path": "taller-demo/supabase-client.js",
+      "sha256": "fab8f1573c0f1c8fe4cb8f9b8f0d4e301087d60985eb3a539207adc9204a7daf",
+      "bytes": 16569
+    },
+    {
+      "path": "taller-demo/supabase-config.js",
+      "sha256": "0d8e18a9d927b6eebf68762be669c03a94342c2ea881bb00fecf5aef5d091354",
+      "bytes": 2075
+    },
+    {
+      "path": "taller-demo/sw.js",
+      "sha256": "ed4af3c96abd5a71a1640db5493e4b34e1afdd46fde25726047fd24c3db452c9",
+      "bytes": 12555
+    },
+    {
+      "path": "taller-demo/sync-db.js",
+      "sha256": "554b6ae805f3d9b650c1e0047dff0cb71a795a9d20908578bbda70853c49f771",
+      "bytes": 18102
+    },
+    {
+      "path": "taller-demo/sync-engine.js",
+      "sha256": "9b98b49819437a60b0c9e719ad22b61d9255765347484635596802c836304eef",
+      "bytes": 64778
+    },
+    {
+      "path": "taller-demo/sync-finanzas.js",
+      "sha256": "b34c20b6e6be76c6a5fe97ede60de4b2e5985821ddb2a328c859a1570e89731c",
+      "bytes": 25496
+    },
+    {
+      "path": "taller-demo/sync-fotos.js",
+      "sha256": "ca5ae207cbf172b598d467a4d5b3f728533dcfbcf188a9d624dfb925f0aa94d0",
+      "bytes": 20817
+    },
+    {
+      "path": "taller-demo/sync-mappers.js",
+      "sha256": "d6d78e3d81b12b825df9a550b362ae1099585952c239f974e1286b9e31708a1c",
+      "bytes": 42154
+    },
+    {
+      "path": "taller-demo/sync-realtime.js",
+      "sha256": "2fb1ff75277925724bd2fa91f847d3bb894e092d5f26ff1bfb7918dc01721141",
+      "bytes": 12945
+    },
+    {
+      "path": "taller-demo/sync-rest.js",
+      "sha256": "08ea46a4a7a2215383d8558900fde5d66c9d313a22118769385b7b9d9abddbd6",
+      "bytes": 12929
+    },
+    {
+      "path": "taller-demo/usuarios.js",
+      "sha256": "c8fbf24ff1bdc2794ce7002084a30698c124d334919957232ff7e3a733399ab3",
+      "bytes": 33276
+    }
+  ],
+  "documentation_files": [
+    {
+      "path": "taller-demo/CHANGELOG.md",
+      "sha256": "b33a5f50abe934f7e4378d4f7c7dfa07dfb018c81e9a42d2e6eaa22468f4d07a",
+      "bytes": 40292
+    },
+    {
+      "path": "taller-demo/README.md",
+      "sha256": "bd0948c460ba9a9cc37c995a326b424ec97c52a851eed8d3e34807bdf9687108",
+      "bytes": 31763
+    }
+  ],
+  "test_files": [
+    {
+      "path": "pruebas/multiusuario/01-pwa-3.17.2.test.mjs",
+      "sha256": "ca46fddd656dd3b094426847e313838dd9a864c7ff0eb6cff0b66f05d896a963",
+      "bytes": 9453
+    },
+    {
+      "path": "pruebas/multiusuario/01-pwa-3.17.3.test.mjs",
+      "sha256": "75db76fb1840c0b4bfaa3430dfd5a5843b7c134625f122a4c24219cf1982470b",
+      "bytes": 9265
+    },
+    {
+      "path": "pruebas/multiusuario/02-build-target.test.mjs",
+      "sha256": "0237207aa6841fd457e35a733722c25f5d9cc9d0ae89a543493f9642e280303c",
+      "bytes": 9570
+    },
+    {
+      "path": "pruebas/multiusuario/10-fsec1-mensajes-error.test.mjs",
+      "sha256": "ced7ca5dfada967d0aafa1309bb1f333e1aee3dff5b72c05bac30cbee0dd9764",
+      "bytes": 16519
+    },
+    {
+      "path": "pruebas/multiusuario/16j-alcance-3.17.2.test.mjs",
+      "sha256": "21b17e81c00eb03d3c72f2097d7084e4da8bc149bfe8abe1c71cc6d5a70ddb81",
+      "bytes": 3831
+    },
+    {
+      "path": "pruebas/multiusuario/16k-alcance-3.17.3.test.mjs",
+      "sha256": "c5d597f843ed948d3825de36b94f4672b599d9c3dec8590ecd8ca67ec38326ab",
+      "bytes": 3527
+    },
+    {
+      "path": "pruebas/multiusuario/17b-copy-sincronizacion-3.14.lista.json",
+      "sha256": "2e7e581ae0e155009690f702e4b919e3ad64136adfc59a8409b24a4c128e4a54",
+      "bytes": 3330
+    },
+    {
+      "path": "pruebas/multiusuario/20-obs10-buscar-actualizacion.test.mjs",
+      "sha256": "769af988366e70667f16f455df98576c19f316610b1baf956a4dcadd7c533abd",
+      "bytes": 28435
+    },
+    {
+      "path": "pruebas/multiusuario/26i-manifest-3.17.2.test.mjs",
+      "sha256": "35512101dbc4ef847942e59c269dc5cd0352dfa74c31a7baf1afd4536adb4c48",
+      "bytes": 5348
+    },
+    {
+      "path": "pruebas/multiusuario/26j-manifest-3.17.3.test.mjs",
+      "sha256": "f26935f06929d715e9d073ed1d3c135763a190fea2de4968c429b656c2723399",
+      "bytes": 4516
+    },
+    {
+      "path": "pruebas/multiusuario/helpers/congelado-3.17.2.mjs",
+      "sha256": "1afefcf5545033b5ccc1245ce6867f184628506598c1461089859abab7493be3",
+      "bytes": 2415
+    },
+    {
+      "path": "pruebas/multiusuario/helpers/pwa.mjs",
+      "sha256": "e875ff0ad7c21ac7d99e875dc1510e61b32c31278dc9b3bf061c9530bb2896b1",
+      "bytes": 9668
+    },
+    {
+      "path": "pruebas/multiusuario/helpers/usar-3172.mjs",
+      "sha256": "85694c8e467c4eaeddaabf7ce0beb1f9e876afff8895ed0621d69e4d1dd560b4",
+      "bytes": 433
+    },
+    {
+      "path": "pruebas/sync/browser/b21-km-entero-3173-app-real.test.mjs",
+      "sha256": "ec948dc0a04a45c136c90e1f17239124fed9ba3d39e05dd1896a9be5f14433fc",
+      "bytes": 10092
+    },
+    {
+      "path": "pruebas/sync/node/sync10.test.mjs",
+      "sha256": "57fc107cedf3888e82f61d842f8754b0cb60377c69d2736274a2c5ee5f1cf35a",
+      "bytes": 25091
+    }
+  ],
+  "database_files": [],
+  "backend_files": [],
+  "publicacion": {
+    "orden": "Taller → Mi Trabajo → tag v3.17.3 (base de datos y backend sin cambios: no hace falta respaldo ni SQL)",
+    "base_de_datos": "nada que aplicar",
+    "taller": "bash taller-demo/hacer-build-taller.sh <destino> desde el commit de la release → clon limpio de entimotors-os: copiar SOLO taller_lista, sha256 contra el build, git add por nombre, push sin force",
+    "taller_lista": [
+      "app.js",
+      "auth.js",
+      "build-target.js",
+      "citas-mecanico.js",
+      "fecha-negocio.js",
+      "finanzas-calc.js",
+      "fotos-avance.js",
+      "fotos-migrar.js",
+      "icons/icon-192-maskable.png",
+      "icons/icon-192.png",
+      "icons/icon-512-maskable.png",
+      "icons/icon-512.png",
+      "icons/logo-watermark-doc.png",
+      "icons/logo-watermark.png",
+      "import-313.js",
+      "index.html",
+      "manifest.json",
+      "mensajes-fijos.js",
+      "pin-ui.js",
+      "recovery.js",
+      "supabase-client.js",
+      "supabase-config.js",
+      "sw.js",
+      "sync-db.js",
+      "sync-engine.js",
+      "sync-finanzas.js",
+      "sync-fotos.js",
+      "sync-mappers.js",
+      "sync-realtime.js",
+      "sync-rest.js",
+      "usuarios.js"
+    ],
+    "mi_trabajo": "bash taller-demo/hacer-build-mecanicos.sh <destino> desde el commit de la release → subir la carpeta completa (taller_lista + _headers) a Netlify",
+    "vuelta_atras": "clientes: volver a publicar la 3.17.2 (la base local del navegador no cambia; la base de datos es la misma)"
+  },
+  "pendiente_conocido": [
+    "PHONE_RESCUE: DEFERRED (respaldo fuera del dispositivo de los datos que solo existen en un teléfono: no completado)",
+    "protección TEMPORAL de las operaciones rechazadas que respaldan datos locales: se retira en una versión posterior"
+  ],
+  "no_ejecutado": [
+    "publicacion_taller",
+    "netlify",
+    "tag",
+    "merge_a_main"
+  ]
+}

@@ -1,6 +1,8 @@
 // ALCANCE HONESTO · contrato de 3.17.2 (árbol de trabajo). El de 3.17.1 (16i) sigue vigente sobre 98d1926. README, CHANGELOG y panel técnico
 // (1) dicen la versión y las cachés REALES, (2) describen el alcance real —sync-17d, sync-17e y frontends—, (3) no llevan datos privados y
 // (4) conservan la historia de 3.17.1 hacia atrás tal cual quedó.
+// 3.17.3: contrato de 3.17.2 → se ejecuta sobre la instantánea del commit 2a159e2 (PRIMER import). El de 3.17.3 está en 16k-alcance-3.17.3.
+import "./helpers/usar-3172.mjs";
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -13,8 +15,8 @@ const PRIVADO = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|AD
 const ANTES = (f) => fs.readFileSync(path.join(raiz3171(), "taller-demo", f), "utf8");
 
 describe("README.md · 3.17.2", () => {
-  test("se ejecuta sobre el árbol de trabajo; la misma versión en README, app.js, caché y panel técnico", () => {
-    assert.equal(RELEASE_CONGELADA, null);
+  test("se ejecuta sobre la instantánea de 3.17.2 (2a159e2); la misma versión en README, app.js, caché y panel técnico", () => {
+    assert.equal(RELEASE_CONGELADA, "3.17.2");
     assert.match(APP, /const VERSION_APP = "3\.17\.2";/); assert.match(SW, /const CACHE_NAME = "entimotors-v3\.17\.2";/);
     assert.match(README, /\*\*Versión actual:\*\* 3\.17\.2 ·/); assert.match(PANEL, /id="version">3\.17\.2</);
   });
