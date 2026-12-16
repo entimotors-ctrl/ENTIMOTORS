@@ -155,7 +155,8 @@ function guardaEstatica(s) {
 }
 /** Guarda estatica sobre toast() de app.js: el mensaje se escapa con esc() dentro del sumidero. */
 function guardaToast(s) {
-  const t = /function toast\(msg, kind = "on"\) \{([\s\S]*?)\n\}/.exec(s);
+  // 3.17.3 (PEDIDO 25): toast() admite un tercer parámetro opcional (alTocar); el sumidero y su escape no cambian
+  const t = /function toast\(msg, kind = "on"(?:, alTocar = null)?\) \{([\s\S]*?)\n\}/.exec(s);
   if (!t) return ["no se encontro toast()"];
   return /innerHTML = `<span class="dot \$\{kind\}"><\/span>\$\{esc\(msg\)\}`;/.test(t[1]) ? [] : ["toast() no escapa su mensaje"];
 }

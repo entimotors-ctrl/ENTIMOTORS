@@ -1488,7 +1488,7 @@
       <div class="card" style="margin-top:1rem; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.8rem;">
         <div>
           <label style="margin-bottom:0.2rem;">Kilometraje actual</label>
-          <input type="number" id="inputKm" style="margin-bottom:0; width:140px;">
+          <input type="number" id="inputKm" step="1" inputmode="numeric" style="margin-bottom:0; width:140px;">
         </div>
         <span class="mant-badge ok" id="finalizadoBadge" style="display:none;"></span>
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
@@ -2009,7 +2009,7 @@
     <div class="field-row">
       <div><label>Marca</label><input type="text" id="ordenMarca" placeholder="Honda"></div>
       <div><label>Modelo</label><input type="text" id="ordenModelo" placeholder="CB190R"></div>
-      <div><label>Km actual</label><input type="number" id="ordenKm" min="0"></div>
+      <div><label>Km actual</label><input type="number" id="ordenKm" step="1" inputmode="numeric" min="0"></div>
     </div>
     <div class="field-row">
       <div><label>Mecánico asignado</label><select id="ordenMecanico"></select></div>
@@ -2172,7 +2172,7 @@
     </div>
     <div class="field-row" style="grid-template-columns:1fr 1fr;">
       <div><label>Placa</label><input type="text" id="clientePlaca"></div>
-      <div><label>Km actual</label><input type="number" id="clienteKm" min="0"></div>
+      <div><label>Km actual</label><input type="number" id="clienteKm" step="1" inputmode="numeric" min="0"></div>
     </div>
     <label>Foto de la moto</label>
     <input type="file" id="clienteFoto" accept="image/*">
@@ -2738,7 +2738,7 @@
     </div>
     <div class="field-row" style="grid-template-columns:1fr 1fr;">
       <div><label>Placa</label><input type="text" id="editMotoPlaca"></div>
-      <div><label>Km actual</label><input type="number" id="editMotoKm" min="0"></div>
+      <div><label>Km actual</label><input type="number" id="editMotoKm" step="1" inputmode="numeric" min="0"></div>
     </div>
     <label>Cambiar foto de la moto (opcional)</label>
     <input type="file" id="editMotoFoto" accept="image/*">
