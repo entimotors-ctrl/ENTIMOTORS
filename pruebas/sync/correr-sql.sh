@@ -881,7 +881,31 @@ fase17c() {
   "$AQUI/entorno-local.sh" borra t_17c_b >/dev/null; "$AQUI/entorno-local.sh" borra t_17c_ref >/dev/null
 }
 
+fase17d() {
+  echo "== 3.17.2 · rendimiento del mecánico (sync-17d) =="
+  local CADENA="1-esquema 2-seguridad 3-rpc 3b-importacion 3p-pin 5-cotizacion-items 6-mecanicos-ordenes 7a-inventario 9-fotos 10-importacion sec-1c-clave-intentos 15a-cotizacion-inventario 15b-presupuestos-stock 15c-mensajes-realtime 15d-owner-pin-usuarios 15e-finanzas 15f-legado-313 15g-rendimiento-rls 17a-parte-b 17b-citas-fotos 17c-inventario-tipos"
+  local s d f arch
+  for d in t_17d_ref t_17d_a t_17d_b; do
+    "$AQUI/entorno-local.sh" copia $d >/dev/null || { mal "copia $d"; return; }
+    correr $d "$AQUI/sql/15c-realtime-stub.sql" >/dev/null; correr $d "$AQUI/sql/15d-auth-stub.sql" >/dev/null
+    for f in $CADENA; do arch="$SQLDIR/sync-$f.sql"; [[ "$f" == sec-* ]] && arch="$SQLDIR/$f.sql"; correr $d "$arch" >/dev/null || { mal "no se pudo aplicar $f en $d"; return; }; done
+  done
+  s=$(correr t_17d_a "$SQLDIR/sync-17d-rendimiento-mecanico.sql") && ok "sync-17d aplica sobre la cadena + 17c" || { mal "sync-17d falló: $(tail -6 <<<"$s")"; return; }
+  s=$(correr t_17d_a "$SQLDIR/sync-17d-rendimiento-mecanico.sql") && ok "sync-17d re-aplica (forward x2, idempotente)" || mal "sync-17d no es idempotente: $(tail -4 <<<"$s")"
+  pruebas t_17d_a "$AQUI/sql/17d-rendimiento.test.sql"
+  "$AQUI/entorno-local.sh" borra t_17d_a >/dev/null
+  correr t_17d_b "$SQLDIR/sync-17d-rendimiento-mecanico.sql" >/dev/null || { mal "17d en B"; return; }
+  s=$(correr t_17d_b "$SQLDIR/sync-17d-rollback.sql") && ok "rollback sobre base recién migrada" || mal "rollback falló: $(tail -3 <<<"$s")"
+  comparar t_17d_ref t_17d_b "rollback limpio = esquema IDÉNTICO a la cadena + 17c" "el rollback de 17d no restauró el estado anterior"
+  s=$(correr t_17d_b "$SQLDIR/sync-17d-rendimiento-mecanico.sql") && ok "forward otra vez tras el rollback" || mal "no re-aplica tras rollback: $(tail -3 <<<"$s")"
+  # lo de 3.17.0/3.17.1 sigue igual con 17d: cada prueba en su base limpia (cuentan totales desde cero)
+  pruebas t_17d_b "$AQUI/sql/17a-trabajos-rapidos.test.sql"
+  correr t_17d_ref "$SQLDIR/sync-17d-rendimiento-mecanico.sql" >/dev/null && pruebas t_17d_ref "$AQUI/sql/17c-inventario-tipos.test.sql"
+  "$AQUI/entorno-local.sh" borra t_17d_b >/dev/null; "$AQUI/entorno-local.sh" borra t_17d_ref >/dev/null
+}
+
 case "${1:-}" in
+  17d) fase17d ;;
   17c) fase17c ;;
   17b) fase17b ;;
   17a) fase17a ;;
